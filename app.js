@@ -47,7 +47,7 @@ const DB = {
 };
 
 const DEFAULT_SETTINGS = {
-  company: { name: 'Hugos Biler', cvr: '45843505', address: 'Tjærebyvej 230', zipCity: '4030 Tune', phone: '', email: '' },
+  company: { name: 'Hugos Biler', cvr: '45843505', address: 'Tjærebyvej 230', zipCity: '4030 Tune', phone: '31 70 00 32', email: 'info@hugosbiler.dk' },
   bilagEmail: '', pinHash: '', users: ['Noah', 'MASRI', 'LAID'], minAge: 23, fuelFee: 250, adminFee: 150, depositDays: 7, nextNo: 1, terms: ''
 };
 const DEMO_CARS = [
@@ -56,13 +56,32 @@ const DEMO_CARS = [
   { id: 'demo3', name: 'Toyota Proace varevogn (eksempel)', reg: 'EF 24 680', km: 102300, notes: 'Diesel, 3 sæder', monthPrice: 8995, kmPerMonth: 1500, extraKm: 3, deposit: 5000, selfRisk: 7500 }
 ];
 
-const S = { settings: null, cars: [], contracts: [] };
+const S = { settings: null, cars: [], contracts: [], logo: null };
+const imgSize = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok({ src, w: i.naturalWidth, h: i.naturalHeight }); i.onerror = no; i.src = src; });
+const readDataUrl = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
+async function loadLogo() {
+  S.logo = (S.settings.logo && S.settings.logo.src) ? S.settings.logo : null;
+  if (S.logo) return;
+  try { // Standardlogo: filen icons/logo.png, hvis den findes
+    const r = await fetch('icons/logo.png', { cache: 'no-cache' });
+    if (r.ok && (r.headers.get('content-type') || '').startsWith('image/')) S.logo = await imgSize(await readDataUrl(await r.blob()));
+  } catch {}
+}
+// Tegner logoet i en PDF (inden for maxW x maxH mm). Returnerer true hvis det blev tegnet.
+function pdfLogo(doc, x, y, maxW, maxH) {
+  if (!S.logo) return false;
+  try {
+    const k = Math.min(maxW / S.logo.w, maxH / S.logo.h), fmtName = /^data:image\/jpe?g/i.test(S.logo.src) ? 'JPEG' : 'PNG';
+    doc.addImage(S.logo.src, fmtName, x, y + (maxH - S.logo.h * k) / 2, S.logo.w * k, S.logo.h * k); return true;
+  } catch { return false; }
+}
 const terms = () => S.settings.terms || window.defaultTerms(S.settings);
 
 async function load() {
   const st = await DB.get('kv', 'settings');
   S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), company: { ...DEFAULT_SETTINGS.company } };
   for (const [k, v] of Object.entries((st && st.company) || {})) if (v) S.settings.company[k] = v;
+  await loadLogo();
   S.settings.users = (S.settings.users || []).map((u) => (u === 'Diktatoren' ? 'Noah' : u));
   try { if (localStorage.getItem('hb-user') === 'Diktatoren') localStorage.setItem('hb-user', 'Noah'); } catch {}
   S.cars = ((await DB.get('kv', 'cars')) || DEMO_CARS.map((c) => ({ ...c }))).map((c) => ({ ...c,
@@ -100,7 +119,7 @@ function suggestReturn(c, r) {
 
 // ---------- Skærm-rammer ----------
 function setTop(title, back, sub) {
-  $('#top').innerHTML = `${back ? `<a class="back" href="${back}" aria-label="Tilbage">${ICON_BACK}</a>` : `<span class="logo">${esc(initials(S.settings.company.name))}</span>`}
+  $('#top').innerHTML = `${back ? `<a class="back" href="${back}" aria-label="Tilbage">${ICON_BACK}</a>` : (S.logo ? `<img class="logo-img" src="${S.logo.src}" alt="${esc(S.settings.company.name)}">` : `<span class="logo">${esc(initials(S.settings.company.name))}</span>`)}
     <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div>`;
 }
 const view = (html) => { $('#view').innerHTML = html; };
@@ -228,6 +247,11 @@ function photoField(key, arr, label, max = 12) {
     <label class="btn ghost add-photo"><input type="file" accept="image/*" multiple hidden data-photo="${key}">+ Tag eller vælg foto</label></div>`;
 }
 document.addEventListener('change', async (e) => {
+  if (e.target.dataset && e.target.dataset.logo) {
+    const f = e.target.files[0]; if (!f) return;
+    try { S.settings.logo = await imgSize(await readDataUrl(f)); S.logo = S.settings.logo; await saveSettings(); toast('Logoet er gemt'); viewSettings(); } catch { toast('Kunne ikke læse billedet'); }
+    return;
+  }
   const key = e.target.dataset && e.target.dataset.photo;
   if (!key) return;
   const set = photoSets[key];
@@ -312,7 +336,7 @@ function viewCarEdit(id) {
 function pdfHeader(doc, title, sub) {
   const co = S.settings.company;
   doc.setFillColor(14, 27, 44); doc.rect(0, 0, 210, 30, 'F');
-  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(co.name, 16, 14);
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); if (!pdfLogo(doc, 16, 6, 62, 16)) doc.text(co.name, 16, 14);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(200, 208, 218);
   doc.text([[co.address, co.zipCity].filter(Boolean).join(', '), co.phone, co.email].filter(Boolean).join('  ·  '), 16, 22);
   doc.setTextColor(200, 242, 92); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(title, 194, 14, { align: 'right' });
@@ -465,7 +489,7 @@ function printHtml(c) {
   const paras = (txt) => String(txt || '').split(/\n\s*\n|\n/).filter((x) => x.trim()).map((x) => `<p>${esc(x.trim())}</p>`).join('');
   const sig = (img, role, name, at) => `<div class="sig">${img ? `<img src="${img.src}" alt="">` : '<div class="sigspace"></div>'}<div class="sigline"></div><b>${esc(name || '')}</b><br><small>${esc(role)} · ${at ? esc(fmt(at)) : 'Dato:'}</small></div>`;
   const sg = c.sign || {};
-  return `<div class="doc"><div class="doc-head"><div><h2>${esc(co.name)}</h2><small>${esc([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? 'CVR ' + co.cvr : '', co.phone].filter(Boolean).join(' · '))}</small></div><div class="r"><h3>LEJEKONTRAKT</h3><b>${esc(c.no)}</b></div></div>
+  return `<div class="doc"><div class="doc-head"><div>${S.logo ? `<img class="doc-logo" src="${S.logo.src}" alt="${esc(co.name)}">` : `<h2>${esc(co.name)}</h2>`}<small>${esc([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? 'CVR ' + co.cvr : '', co.phone].filter(Boolean).join(' · '))}</small></div><div class="r"><h3>LEJEKONTRAKT</h3><b>${esc(c.no)}</b></div></div>
     <h4>Lejer</h4><table>${row('Navn', r.name)}${row('Adresse', [r.address, r.zipCity].filter(Boolean).join(', '))}${row('Telefon', r.phone)}${row('E-mail', r.email)}${row('Fødselsdato', fmtDate(r.birth))}${row('Kørekortnr.', r.license)}${row('Ekstra fører', c.driver2 && c.driver2.name ? `${c.driver2.name}, kørekortnr. ${c.driver2.license}` : '')}</table>
     <h4>Køretøj og lejeperiode</h4><table>${row('Bil', c.car.name)}${row('Registreringsnr.', c.car.reg)}${row('Udlevering', fmt(c.start))}${row('Aflevering', fmt(c.end))}${row('Lejeperiode', c.price.months !== undefined ? mdTxt(c.price.months) : c.price.days + ' dage')}</table>
     <h4>Pris</h4><table>${row('Månedspris inkl. moms', c.price.monthPrice !== undefined ? kr(c.price.monthPrice) : kr(c.price.dayPrice))}${row('Leje i alt', kr(t.rent))}${c.price.extraAmount ? row('Tillæg' + (c.price.extraText ? ': ' + c.price.extraText : ''), kr(c.price.extraAmount)) : ''}${c.price.discount ? row('Rabat', '-' + kr(c.price.discount)) : ''}${row('I alt inkl. moms', kr(t.total))}${row('Depositum', kr(c.price.deposit))}${row('Km inkluderet', c.price.kmIncluded + ' km')}${row('Pris pr. ekstra km', kr(c.price.extraKm))}${row('Selvrisiko pr. skade', kr(c.price.selfRisk))}</table>
@@ -708,7 +732,7 @@ function buildPdf(c) {
 
   // Topbjælke
   doc.setFillColor(...NAVY); doc.rect(0, 0, W, 30, 'F');
-  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(co.name, M, 14);
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); if (!pdfLogo(doc, M, 6, 62, 16)) doc.text(co.name, M, 14);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(200, 208, 218);
   doc.text([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? `CVR ${co.cvr}` : '', co.phone].filter(Boolean).join('  ·  '), M, 22);
   doc.setTextColor(...LIME); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text('LEJEKONTRAKT', R, 14, { align: 'right' });
@@ -848,6 +872,9 @@ function viewSettings() {
     <p class="section-title">Firma</p><div class="card">
       ${fld('Firmanavn', 'co_name', co.name)}${fld('CVR', 'co_cvr', co.cvr, 'text', 'inputmode="numeric"')}${fld('Adresse', 'co_address', co.address)}
       ${fld('Postnr. og by', 'co_zipCity', co.zipCity)}<div class="grid2">${fld('Telefon', 'co_phone', co.phone, 'tel')}${fld('E-mail', 'co_email', co.email, 'email')}</div></div>
+    <p class="section-title">Logo</p><div class="card">${S.logo ? `<div class="logo-prev"><img src="${S.logo.src}" alt="Logo"></div>` : '<p class="hint" style="margin-top:0">Intet logo valgt.</p>'}
+      <label class="btn ghost block">Vælg logo (hvid på gennemsigtig baggrund)<input type="file" accept="image/png,image/jpeg,image/svg+xml" hidden data-logo="1"></label>
+      ${S.settings.logo ? '<button type="button" class="link" data-action="logo-del">Fjern logo</button>' : ''}</div>
     <p class="section-title">Udlejningsbiler</p><div class="card"><p class="hint" style="margin-top:0">Biler og priser tilføjes, rettes og fjernes direkte på forsiden under Biler.</p><br><a class="btn ghost block" href="#/">Gå til biler</a></div>
     <p class="section-title">Kontraktvilkår</p><div class="card">
       <div class="grid2">${numFld('Minimumsalder', 'minAge', st.minAge)}${numFld('Depositum retur efter dage', 'depositDays', st.depositDays)}</div>
@@ -858,7 +885,7 @@ function viewSettings() {
     <p class="section-title">Brugere</p><div class="card"><p class="hint" style="margin-top:0">Logget ind som <b>${esc(currentUser())}</b></p><br>
       <label class="fld">Brugere (én pr. linje)<textarea name="users" rows="4">${esc(st.users.join('\n'))}</textarea></label>
       <button type="button" class="btn ghost block" data-action="switch-user">Skift bruger</button></div>
-    <p class="hint" style="text-align:center;margin-top:16px">Appversion 12</p>
+    <p class="hint" style="text-align:center;margin-top:16px">Appversion 13</p>
     <p class="section-title">Pinkode</p><div class="card">${fld(st.pinHash ? 'Skift pinkode' : 'Pinkode til appen <span class="opt">(4-6 cifre)</span>', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
       ${st.pinHash ? '<div class="actions"><button type="button" class="btn ghost" data-action="lock">Lås nu</button><button type="button" class="btn ghost" data-action="pin-off">Fjern pinkode</button></div>' : '<p class="hint" style="margin-top:0">Med pinkode skal man logge ind, når appen åbnes.</p>'}</div>
     <button type="submit" class="btn block">Gem</button>
@@ -928,6 +955,7 @@ document.addEventListener('click', async (e) => {
     toast('Kontrakten er slettet');
   }
   if (a === 'do-print') { window.print(); }
+  if (a === 'logo-del') { delete S.settings.logo; await saveSettings(); await loadLogo(); viewSettings(); }
   if (a === 'pdf-mail' || a === 'pdf-share' || a === 'pdf-open') {
     const c = S.contracts.find((x) => x.id === el.dataset.id);
     try {
