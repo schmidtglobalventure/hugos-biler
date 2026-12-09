@@ -46,7 +46,7 @@ const DB = {
 };
 
 const DEFAULT_SETTINGS = {
-  company: { name: 'Hugos Biler', cvr: '', address: '', zipCity: '4030 Tune', phone: '', email: '' },
+  company: { name: 'Hugos Biler', cvr: '45843505', address: 'Tjærebyvej 230', zipCity: '4030 Tune', phone: '', email: '' },
   bilagEmail: '', pinHash: '', users: ['Diktatoren', 'MASRI', 'LAID'], minAge: 23, fuelFee: 250, adminFee: 150, depositDays: 7, nextNo: 1, terms: ''
 };
 const DEMO_CARS = [
@@ -60,7 +60,8 @@ const terms = () => S.settings.terms || window.defaultTerms(S.settings);
 
 async function load() {
   const st = await DB.get('kv', 'settings');
-  S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), company: { ...DEFAULT_SETTINGS.company, ...((st && st.company) || {}) } };
+  S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), company: { ...DEFAULT_SETTINGS.company } };
+  for (const [k, v] of Object.entries((st && st.company) || {})) if (v) S.settings.company[k] = v;
   S.cars = ((await DB.get('kv', 'cars')) || DEMO_CARS.map((c) => ({ ...c }))).map((c) => ({ ...c,
     monthPrice: c.monthPrice ?? Math.round(num(c.dayPrice) * 30), kmPerMonth: c.kmPerMonth ?? Math.round(num(c.kmPerDay) * 30) }));
   S.contracts = (await DB.all('contracts')).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -377,12 +378,11 @@ function viewRent(carId) {
       ${fld('Navn', 'name', '', 'text', 'autocomplete="name"')}
       ${fld('Adresse', 'address', '', 'text', 'autocomplete="street-address"')}
       <div class="grid2">${fld('Postnr. og by', 'zipCity', '', 'text', 'placeholder="4030 Tune"')}${fld('Telefon', 'phone', '', 'tel', 'autocomplete="tel"')}</div>
-      ${fld('Kørekortnr.', 'license', '', 'text', 'inputmode="numeric"')}</div>
+      <div class="grid2">${fld('Kørekortnr.', 'license', '', 'text', 'inputmode="numeric"')}${fld('E-mail', 'email', '', 'email', 'autocomplete="email" inputmode="email"')}</div></div>
     <p class="section-title">Hvor længe?</p><div class="card">
       <div class="grid2">${fld('Fra', 'start', toLocal(start), 'datetime-local')}${numFld('Antal måneder', 'months', 1, 'step="1" min="1" inputmode="numeric"')}</div>
       <div id="rentSum"></div></div>
     <details class="more"><summary>Flere detaljer <span class="opt">(valgfrit)</span></summary>
-      ${fld('E-mail', 'email', '', 'email', 'autocomplete="email"')}
       <div class="grid2">${fld('Fødselsdato', 'birth', '', 'date')}${fld('Kørekort udstedt', 'licenseDate', '', 'date')}</div>
       <div class="grid2">${numFld('Km-stand nu', 'km', car.km || 0)}<div class="fld">Brændstof<div class="fuel"><input type="range" name="fuel" min="0" max="8" step="1" value="8" aria-label="Brændstof i ottendedele"><output id="fuelOut">8/8</output></div></div></div>
       <label class="fld">Skader og bemærkninger<textarea name="notes" placeholder="Fx lille ridse på højre fordør"></textarea></label>
@@ -392,8 +392,14 @@ function viewRent(carId) {
       ${fld('Tillæg', 'extraText', '', 'text', 'placeholder="Fx barnestol"')}
       <div class="grid2">${numFld('Tillæg i kr.', 'extraAmount', '')}${numFld('Rabat i kr.', 'discount', '')}</div>
       <div class="grid2">${fld('Ekstra fører', 'd2name', '')}${fld('Hans kørekortnr.', 'd2license', '')}</div></details>
+    <p class="section-title">Erklæring og kontrol</p><div class="card">
+      <details class="more inner"><summary>Læs tro og love-erklæringen</summary><div class="terms">${esc(window.trueDeclaration())}</div></details>
+      <label class="check"><input type="checkbox" name="decl"> <span>Lejer (og evt. ekstra fører) afgiver <b>tro og love-erklæringen</b>, bl.a. ingen domme for vanvidskørsel, spiritus- eller narkokørsel de seneste 10 år.</span></label>
+      <label class="check"><input type="checkbox" name="idcheck"> <span><b>ID og kørekort er kontrolleret</b> af ${esc(currentUser() || 'medarbejderen')}, og navn og billede passer.</span></label>
+      <details class="more inner"><summary>Sådan behandler vi lejers persondata (GDPR)</summary><div class="terms">${esc(window.privacyText(S.settings))}</div></details>
+      <label class="check"><input type="checkbox" name="gdpr"> <span>Lejer er <b>informeret om behandling af persondata</b>.</span></label></div>
     <p class="err" id="err" hidden></p>
-    <div class="wiz-foot"><button type="submit" class="btn" value="print">Opret og print</button><button type="submit" class="btn ghost" value="sign">Underskriv på skærm</button></div></form>`);
+    <div class="wiz-foot"><button type="submit" class="btn" value="sign">Opret og underskriv</button><button type="submit" class="btn ghost" value="print">Opret og print</button></div></form>`);
   const f = $('#rent');
   const priceOf = () => {
     const months = Math.max(1, Math.round(num(f.months.value)) || 1);
@@ -417,9 +423,12 @@ function viewRent(carId) {
     e.preventDefault();
     const g = (n) => f.elements[n].value.trim();
     const renter = { name: g('name'), address: g('address'), zipCity: g('zipCity'), phone: g('phone'), license: g('license'), email: g('email'), birth: g('birth'), licenseDate: g('licenseDate') };
-    if (!renter.name || !renter.address || !renter.phone || !renter.license) return showErr('Udfyld navn, adresse, telefon og kørekortnr.');
+    if (!renter.name || !renter.address || !renter.phone || !renter.license || !renter.email) return showErr('Udfyld navn, adresse, telefon, kørekortnr. og e-mail');
     if (!g('start')) return showErr('Udfyld startdato');
-    if (renter.email && !/^\S+@\S+\.\S+$/.test(renter.email)) return showErr('E-mailadressen ser forkert ud');
+    if (!/^\S+@\S+\.\S+$/.test(renter.email)) return showErr('E-mailadressen ser forkert ud');
+    if (!f.decl.checked) return showErr('Lejer skal afgive tro og love-erklæringen');
+    if (!f.idcheck.checked) return showErr('Kontrollér lejers ID og kørekort og sæt flueben');
+    if (!f.gdpr.checked) return showErr('Lejer skal informeres om behandling af persondata');
     if (renter.birth) {
       const b = new Date(renter.birth), s = new Date(g('start'));
       let age = s.getFullYear() - b.getFullYear();
@@ -432,7 +441,8 @@ function viewRent(carId) {
       driver2: { name: g('d2name'), license: g('d2license') }, licensePhotos: [],
       out: { km: num(g('km')), fuel: num(f.fuel.value), notes: g('notes'), photos: outPhotos }, price,
       no: `HB-${new Date().getFullYear()}-${String(S.settings.nextNo).padStart(4, '0')}`, createdAt: new Date().toISOString(),
-      terms: terms(), company: { ...S.settings.company }, sign: null, createdBy: currentUser() };
+      terms: terms(), company: { ...S.settings.company }, sign: null, createdBy: currentUser(),
+      decl: { text: window.trueDeclaration(), idCheckedBy: currentUser(), privacy: window.privacyText(S.settings), at: new Date().toISOString() } };
     // PDF åbnes med det samme (mens trykket stadig "tæller" i browseren), derefter gemmes
     if (e.submitter && e.submitter.value === 'print') openFile(pdfFile(c));
     S.settings.nextNo += 1;
@@ -440,7 +450,7 @@ function viewRent(carId) {
     await saveSettings(); await saveCars(); await saveContract(c);
     if (e.submitter && e.submitter.value === 'sign') { location.hash = `#/sign/${c.id}`; return; }
     location.hash = `#/k/${c.id}`;
-    toast('Kontrakten er oprettet og klar til print');
+    toast('Kontrakten er oprettet');
   });
 }
 
@@ -454,7 +464,9 @@ function viewSign(id) {
     <div class="sum">${kv('Lejer', c.renter.name)}${kv('Bil', `${c.car.name} · ${c.car.reg}`)}${kv('Periode', `${fmtShort(c.start)} til ${fmtShort(c.end)}`)}
       <div class="kv total"><span>I alt inkl. moms</span><b>${kr(t.total)}</b></div>${kv('Depositum', kr(c.price.deposit))}${kv('Selvrisiko', kr(c.price.selfRisk))}</div>
     <details class="more"><summary>Læs lejevilkår</summary><div class="terms">${esc(c.terms)}</div></details>
-    <label class="check"><input type="checkbox" name="accept"> <span>Lejer har læst og accepterer lejevilkårene og bilens stand ved udlevering.</span></label>
+    ${c.decl ? `<details class="more"><summary>Læs tro og love-erklæring</summary><div class="terms">${esc(c.decl.text)}</div></details>
+    <details class="more"><summary>Læs om persondata (GDPR)</summary><div class="terms">${esc(c.decl.privacy)}</div></details>` : ''}
+    <label class="check"><input type="checkbox" name="accept"> <span>Lejer har læst og accepterer lejevilkårene${c.decl ? ', bekræfter tro og love-erklæringen' : ''} og bilens stand ved udlevering.</span></label>
     ${sigBox('renter', 'Lejers underskrift', c.renter.name)}
     ${fld(`Underskrevet for ${esc(c.company.name)} af`, 'staff', currentUser(), 'text', 'placeholder="Medarbejderens navn"')}
     ${sigBox('lessor', 'Udlejers underskrift', c.company.name)}
@@ -470,7 +482,7 @@ function viewSign(id) {
     if (pads.lessor.empty()) return showErr('Udlejer mangler at underskrive');
     await saveContract({ ...c, sign: { renter: pads.renter.data(), lessor: pads.lessor.data(), lessorName: f.staff.value.trim(), at: new Date().toISOString() } });
     location.hash = `#/k/${c.id}`;
-    toast('Kontrakten er underskrevet');
+    toast('Underskrevet. Tryk "Send på mail" for at sende den til kunden');
   });
 }
 
@@ -513,13 +525,14 @@ function viewContract(id) {
   const r = c.ret;
   view(`<div class="card-dark head-card"><div class="status">${c.status === 'active' ? (late ? '<span class="pill warn">Over tid</span>' : '<span class="pill ok">Udlejet</span>') : '<span class="pill ok">Afsluttet</span>'}<span>${esc(c.no)}</span></div>
       <h2>${esc(c.renter.name)}</h2><p>${esc(c.car.name)} · ${esc(c.car.reg)}</p><p>${fmt(c.start)} til ${fmt(c.end)}</p></div>
-    <div class="actions"><button class="btn" data-action="pdf-open" data-id="${esc(c.id)}">Print kontrakt</button><button class="btn ghost" data-action="pdf-share" data-id="${esc(c.id)}">Send PDF</button></div>
+    <button class="btn block" data-action="pdf-mail" data-id="${esc(c.id)}" style="margin-bottom:10px">Send på mail${c.renter.email ? ` til ${esc(c.renter.email)}` : ''}</button>
+    <div class="actions"><button class="btn ghost" data-action="pdf-open" data-id="${esc(c.id)}">Print</button><button class="btn ghost" data-action="pdf-share" data-id="${esc(c.id)}">Del PDF</button></div>
     ${c.sign ? '' : `<a class="btn ghost block" href="#/sign/${esc(c.id)}" style="margin-bottom:12px">Underskriv på skærmen i stedet</a>`}
     ${c.status === 'active' ? `<a class="btn lime block" href="#/retur/${esc(c.id)}">Registrér aflevering</a>` : ''}
     <p class="section-title">Lejer</p><div class="sum">${kv('Telefon', c.renter.phone)}${kv('E-mail', c.renter.email)}${kv('Adresse', [c.renter.address, c.renter.zipCity].filter(Boolean).join(', '))}${kv('Fødselsdato', fmtDate(c.renter.birth))}${kv('Kørekort', c.renter.license)}${kv('Ekstra fører', c.driver2 && c.driver2.name ? `${c.driver2.name} (${c.driver2.license})` : '')}</div>
     <p class="section-title">Pris</p><div class="sum">${kv(`Leje ${c.price.months !== undefined ? mdTxt(c.price.months) : c.price.days + ' dage'}`, kr(t.rent))}${c.price.extraAmount ? kv(`Tillæg${c.price.extraText ? ': ' + c.price.extraText : ''}`, kr(c.price.extraAmount)) : ''}${c.price.discount ? kv('Rabat', '-' + kr(c.price.discount)) : ''}
       <div class="kv total"><span>I alt inkl. moms</span><b>${kr(t.total)}</b></div>${kv('Depositum', kr(c.price.deposit))}${kv('Km inkluderet', `${c.price.kmIncluded} km`)}${kv('Ekstra km', `${kr(c.price.extraKm)} pr. km`)}${kv('Selvrisiko', kr(c.price.selfRisk))}</div>
-    <p class="section-title">Udlevering</p><div class="sum">${kv('Km-stand', `${c.out.km} km`)}${kv('Brændstof', `${c.out.fuel}/8`)}${kv('Skader', c.out.notes || 'Ingen noteret')}${kv('Fotos', `${c.out.photos.length} stk.`)}${kv('Oprettet af', c.createdBy)}${kv('Underskrift', c.sign ? `Digital, ${fmt(c.sign.at)} af ${c.sign.lessorName}` : 'På papir')}</div>
+    <p class="section-title">Udlevering</p><div class="sum">${kv('Km-stand', `${c.out.km} km`)}${kv('Brændstof', `${c.out.fuel}/8`)}${kv('Skader', c.out.notes || 'Ingen noteret')}${kv('Fotos', `${c.out.photos.length} stk.`)}${kv('Oprettet af', c.createdBy)}${c.decl ? kv('Tro og love', 'Afgivet') + kv('ID og kørekort', `Kontrolleret af ${c.decl.idCheckedBy || 'medarbejder'}`) : ''}${kv('Underskrift', c.sign ? `Digital, ${fmt(c.sign.at)} af ${c.sign.lessorName}` : 'På papir')}</div>
     ${r ? `<p class="section-title">Aflevering</p><div class="sum">${kv('Afleveret', fmt(r.at))}${kv('Km-stand', `${r.km} km (kørt ${r.driven} km)`)}${kv('Brændstof', `${r.fuel}/8`)}${kv('Nye skader', r.notes || 'Ingen noteret')}
       ${r.extraKmCost ? kv(`Ekstra km (${r.over} km)`, kr(r.extraKmCost)) : ''}${r.fuelCost ? kv('Brændstof', kr(r.fuelCost)) : ''}${r.lateCost ? kv('For sen aflevering', kr(r.lateCost)) : ''}${r.otherAmount ? kv(r.otherText || 'Andet', kr(r.otherAmount)) : ''}
       <div class="kv total"><span>Efterregning</span><b>${kr(r.due)}</b></div></div>` : ''}`);
@@ -641,10 +654,20 @@ function buildPdf(c) {
   rows([['Km-stand', kmTxt(c.out.km)], ['Brændstof', `${c.out.fuel}/8`], ['Skader og bemærkninger', c.out.notes || 'Ingen noteret'],
     ['Fotos', c.out.photos.length ? `${c.out.photos.length} fotos, se bilag bagerst` : 'Ingen']]);
 
+  if (c.decl) {
+    section('Tro og love-erklæring');
+    for (const p of String(c.decl.text).split('\n')) if (p.trim()) para(p.trim());
+    rows([['Erklæring afgivet', `Ja, ${fmt(c.decl.at)}`], ['ID og kørekort kontrolleret af', c.decl.idCheckedBy || 'Medarbejder']]);
+  }
   section('Lejevilkår');
   for (const p of String(c.terms || '').split(/\n\s*\n/)) if (p.trim()) para(p.trim());
+  if (c.decl) {
+    section('Behandling af persondata (GDPR)');
+    for (const p of String(c.decl.privacy).split('\n')) if (p.trim()) para(p.trim());
+  }
 
   section('Underskrifter');
+  if (c.decl) para('Med sin underskrift bekræfter lejer at have læst og accepteret lejevilkårene, at tro og love-erklæringen er sand, og at være informeret om behandling af persondata.');
   ensure(48);
   const sg = c.sign || {};
   const sigs = [[sg.renter, 'Lejer', c.renter.name], [sg.lessor, `For ${co.name}`, sg.lessorName || '']];
@@ -702,6 +725,23 @@ async function shareFile(file, title, text) {
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title, text }); } catch (e) { if (e.name !== 'AbortError') toast('Kunne ikke dele filen'); }
   } else { openFile(file); toast('Filen er hentet. Vedhæft den i en mail.'); }
+}
+
+function mailText(c) {
+  const co = c.company || S.settings.company;
+  return { subject: `Lejekontrakt ${c.no} – ${co.name}`,
+    body: `Hej ${c.renter.name}\n\nTak fordi du lejer bil hos ${co.name}. Vedhæftet er din lejekontrakt ${c.no} for ${c.car.name} (${c.car.reg}), ${fmtShort(c.start)} til ${fmtShort(c.end)}.\n\nGem kontrakten. Kontakt os, hvis du har spørgsmål.\n\nVenlig hilsen\n${co.name}${co.phone ? `\nTlf. ${co.phone}` : ''}` };
+}
+async function mailContract(c) {
+  const file = pdfFile(c), m = mailText(c), to = c.renter.email || '';
+  if (to && navigator.clipboard) navigator.clipboard.writeText(to).catch(() => {});
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    if (to) toast(`Vælg Mail. ${to} er kopieret, sæt den ind i "Til"`);
+    try { await navigator.share({ files: [file], title: m.subject, text: m.body }); } catch (e) { if (e.name !== 'AbortError') toast('Kunne ikke åbne mail'); }
+  } else {
+    openFile(file);
+    location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body + '\n\n(PDF er hentet. Vedhæft den før du sender.)')}`;
+  }
 }
 
 // ---------- Bilag ----------
@@ -800,6 +840,10 @@ document.addEventListener('click', async (e) => {
   if (a === 'pin-off') { S.settings.pinHash = ''; await saveSettings(); toast('Pinkoden er fjernet'); viewSettings(); }
   if (a === 'sig-clear') pads[el.dataset.pad].clear();
   if (a === 'photo-del') { const set = photoSets[el.dataset.key]; set.arr.splice(Number(el.dataset.i), 1); $(`#th-${el.dataset.key}`).innerHTML = thumbs(el.dataset.key); }
+  if (a === 'pdf-mail') {
+    const c = S.contracts.find((x) => x.id === el.dataset.id);
+    await mailContract(c);
+  }
   if (a === 'pdf-share' || a === 'pdf-open') {
     const c = S.contracts.find((x) => x.id === el.dataset.id);
     el.disabled = true;
