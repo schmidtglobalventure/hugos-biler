@@ -159,3 +159,17 @@ body.locked .tabs { display: none; }
 .card details.more.inner .terms { white-space: pre-line; }
 .terms { white-space: pre-line; }
 .btn.danger { color: #b3261e; border-color: #f0c7c2; }
+.toolbar { margin-bottom: 14px; }
+.doc { background: #fff; border-radius: 12px; padding: 16px; font-size: 13px; line-height: 1.45; }
+.doc-head { display: flex; justify-content: space-between; gap: 12px; border-bottom: 2px solid #0e1b2c; padding-bottom: 8px; margin-bottom: 6px; }
+.doc-head h2 { margin: 0; font-size: 18px; } .doc-head h3 { margin: 0; font-size: 15px; } .doc-head .r { text-align: right; }
+.doc h4 { margin: 14px 0 4px; font-size: 13px; background: #f3f4ee; padding: 4px 8px; border-radius: 6px; }
+.doc table { width: 100%; border-collapse: collapse; } .doc td { padding: 2px 6px; vertical-align: top; } .doc td:first-child { color: #5b6575; width: 42%; }
+.doc p { margin: 0 0 6px; font-size: 12px; }
+.sigs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 10px; }
+.sig img { max-width: 100%; max-height: 80px; display: block; } .sigspace { height: 70px; } .sigline { border-top: 1px solid #5b6575; margin: 2px 0 4px; }
+@media print {
+  .top, .tabs, .toolbar, #toast, .install { display: none !important; }
+  body, .view { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+  .doc { border-radius: 0; padding: 0; font-size: 11pt; } .doc h4 { break-after: avoid; } .sigs { break-inside: avoid; }
+}

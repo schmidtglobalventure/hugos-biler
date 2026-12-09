@@ -455,6 +455,34 @@ function viewRent(carId) {
   });
 }
 
+// ---------- Printvisning (virker uden PDF) ----------
+function printHtml(c) {
+  const co = c.company || S.settings.company, t = calc(c), r = c.renter;
+  const row = (k, v) => (v === '' || v === undefined || v === null ? '' : `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`);
+  const paras = (txt) => String(txt || '').split(/\n\s*\n|\n/).filter((x) => x.trim()).map((x) => `<p>${esc(x.trim())}</p>`).join('');
+  const sig = (img, role, name, at) => `<div class="sig">${img ? `<img src="${img.src}" alt="">` : '<div class="sigspace"></div>'}<div class="sigline"></div><b>${esc(name || '')}</b><br><small>${esc(role)} · ${at ? esc(fmt(at)) : 'Dato:'}</small></div>`;
+  const sg = c.sign || {};
+  return `<div class="doc"><div class="doc-head"><div><h2>${esc(co.name)}</h2><small>${esc([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? 'CVR ' + co.cvr : '', co.phone].filter(Boolean).join(' · '))}</small></div><div class="r"><h3>LEJEKONTRAKT</h3><b>${esc(c.no)}</b></div></div>
+    <h4>Lejer</h4><table>${row('Navn', r.name)}${row('Adresse', [r.address, r.zipCity].filter(Boolean).join(', '))}${row('Telefon', r.phone)}${row('E-mail', r.email)}${row('Fødselsdato', fmtDate(r.birth))}${row('Kørekortnr.', r.license)}${row('Ekstra fører', c.driver2 && c.driver2.name ? `${c.driver2.name}, kørekortnr. ${c.driver2.license}` : '')}</table>
+    <h4>Køretøj og lejeperiode</h4><table>${row('Bil', c.car.name)}${row('Registreringsnr.', c.car.reg)}${row('Udlevering', fmt(c.start))}${row('Aflevering', fmt(c.end))}${row('Lejeperiode', c.price.months !== undefined ? mdTxt(c.price.months) : c.price.days + ' dage')}</table>
+    <h4>Pris</h4><table>${row('Månedspris inkl. moms', c.price.monthPrice !== undefined ? kr(c.price.monthPrice) : kr(c.price.dayPrice))}${row('Leje i alt', kr(t.rent))}${c.price.extraAmount ? row('Tillæg' + (c.price.extraText ? ': ' + c.price.extraText : ''), kr(c.price.extraAmount)) : ''}${c.price.discount ? row('Rabat', '-' + kr(c.price.discount)) : ''}${row('I alt inkl. moms', kr(t.total))}${row('Depositum', kr(c.price.deposit))}${row('Km inkluderet', c.price.kmIncluded + ' km')}${row('Pris pr. ekstra km', kr(c.price.extraKm))}${row('Selvrisiko pr. skade', kr(c.price.selfRisk))}</table>
+    <h4>Bilens stand ved udlevering</h4><table>${row('Km-stand', kmTxt(c.out.km))}${row('Brændstof', c.out.fuel + '/8')}${row('Skader og bemærkninger', c.out.notes || 'Ingen noteret')}</table>
+    ${c.decl ? `<h4>Tro og love-erklæring</h4>${paras(c.decl.text)}<table>${row('ID og kørekort kontrolleret af', c.decl.idCheckedBy || 'Medarbejder')}</table>` : ''}
+    <h4>Lejevilkår</h4>${paras(c.terms)}
+    ${c.decl ? `<h4>Behandling af persondata (GDPR)</h4>${paras(c.decl.privacy)}` : ''}
+    <h4>Underskrifter</h4>${c.decl ? '<p>Med sin underskrift bekræfter lejer at have læst og accepteret lejevilkårene, at tro og love-erklæringen er sand, og at være informeret om behandling af persondata.</p>' : ''}
+    <div class="sigs">${sig(sg.renter, 'Lejer', r.name, sg.at)}${sig(sg.lessor, 'For ' + co.name, sg.lessorName, sg.at)}</div></div>`;
+}
+function viewPrint(id) {
+  const c = S.contracts.find((x) => x.id === id);
+  if (!c) return notFound();
+  setTop('Print', `#/k/${id}`, `${c.no} · ${c.renter.name}`);
+  view(`<div class="toolbar"><button class="btn block" data-action="do-print">Print nu</button>
+      <div class="actions"><button class="btn ghost" data-action="pdf-open" data-id="${esc(c.id)}">Hent PDF</button><button class="btn ghost" data-action="pdf-mail" data-id="${esc(c.id)}">Send på mail</button></div>
+      <p class="hint">Print åbner printervalget. På iPhone: vælg en AirPrint-printer, eller tryk Del og Gem i Filer for at få en PDF.</p></div>
+    <div id="printdoc">${printHtml(c)}</div>`);
+}
+
 // ---------- Ret kontrakt ----------
 function viewEditContract(id) {
   const c = S.contracts.find((x) => x.id === id);
@@ -573,7 +601,7 @@ function viewContract(id) {
   view(`<div class="card-dark head-card"><div class="status">${c.status === 'active' ? (late ? '<span class="pill warn">Over tid</span>' : '<span class="pill ok">Udlejet</span>') : '<span class="pill ok">Afsluttet</span>'}<span>${esc(c.no)}</span></div>
       <h2>${esc(c.renter.name)}</h2><p>${esc(c.car.name)} · ${esc(c.car.reg)}</p><p>${fmt(c.start)} til ${fmt(c.end)}</p></div>
     <button class="btn block" data-action="pdf-mail" data-id="${esc(c.id)}" style="margin-bottom:10px">Send på mail${c.renter.email ? ` til ${esc(c.renter.email)}` : ''}</button>
-    <div class="actions"><button class="btn ghost" data-action="pdf-open" data-id="${esc(c.id)}">Print</button><button class="btn ghost" data-action="pdf-share" data-id="${esc(c.id)}">Del PDF</button></div>
+    <div class="actions"><a class="btn ghost" href="#/print/${esc(c.id)}">Print</a><button class="btn ghost" data-action="pdf-share" data-id="${esc(c.id)}">Del PDF</button></div>
     ${c.sign ? '' : `<a class="btn ghost block" href="#/sign/${esc(c.id)}" style="margin-bottom:12px">Underskriv på skærmen i stedet</a>`}
     ${c.status === 'active' ? `<a class="btn lime block" href="#/retur/${esc(c.id)}">Registrér aflevering</a>` : ''}
     <div class="actions" style="margin-top:10px"><a class="btn ghost" href="#/ret-k/${esc(c.id)}">Ret kontrakt</a><button class="btn ghost danger" data-action="k-del" data-id="${esc(c.id)}">Slet kontrakt</button></div>
@@ -766,15 +794,15 @@ function buildPdf(c) {
 function pdfFile(c) { return new File([buildPdf(c).output('blob')], `Lejekontrakt ${c.no}.pdf`, { type: 'application/pdf' }); }
 function openFile(file) {
   const url = URL.createObjectURL(file);
-  const a = document.createElement('a'); a.href = url; a.download = file.name; a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  const a = document.createElement('a'); a.href = url; a.download = file.name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
+const canShareFile = (file) => { try { return Boolean(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch { return false; } };
 async function shareFile(file, title, text) {
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title, text }); } catch (e) { if (e.name !== 'AbortError') toast('Kunne ikke dele filen'); }
+  if (canShareFile(file)) {
+    try { await navigator.share({ files: [file], title, text }); } catch (e) { if (e.name !== 'AbortError') { openFile(file); toast('Kunne ikke dele. Filen er hentet i stedet.'); } }
   } else { openFile(file); toast('Filen er hentet. Vedhæft den i en mail.'); }
 }
-
 function mailText(c) {
   const co = c.company || S.settings.company;
   return { subject: `Lejekontrakt ${c.no} – ${co.name}`,
@@ -782,14 +810,13 @@ function mailText(c) {
 }
 async function mailContract(c) {
   const file = pdfFile(c), m = mailText(c), to = c.renter.email || '';
-  if (to && navigator.clipboard) navigator.clipboard.writeText(to).catch(() => {});
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    if (to) toast(`Vælg Mail. ${to} er kopieret, sæt den ind i "Til"`);
-    try { await navigator.share({ files: [file], title: m.subject, text: m.body }); } catch (e) { if (e.name !== 'AbortError') toast('Kunne ikke åbne mail'); }
-  } else {
-    openFile(file);
-    location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body + '\n\n(PDF er hentet. Vedhæft den før du sender.)')}`;
+  if (canShareFile(file)) {
+    try { await navigator.share({ files: [file], title: m.subject, text: m.body }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
+  // Fallback: hent PDF og åbn mail-appen med udfyldt tekst
+  openFile(file);
+  toast('PDF er hentet. Vedhæft den i mailen, som nu åbner.');
+  setTimeout(() => { location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body + '\n\n(Vedhæft den hentede PDF før du sender.)')}`; }, 900);
 }
 
 // ---------- Bilag ----------
@@ -828,6 +855,7 @@ function viewSettings() {
     <p class="section-title">Brugere</p><div class="card"><p class="hint" style="margin-top:0">Logget ind som <b>${esc(currentUser())}</b></p><br>
       <label class="fld">Brugere (én pr. linje)<textarea name="users" rows="4">${esc(st.users.join('\n'))}</textarea></label>
       <button type="button" class="btn ghost block" data-action="switch-user">Skift bruger</button></div>
+    <p class="hint" style="text-align:center;margin-top:16px">Appversion 11</p>
     <p class="section-title">Pinkode</p><div class="card">${fld(st.pinHash ? 'Skift pinkode' : 'Pinkode til appen <span class="opt">(4-6 cifre)</span>', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
       ${st.pinHash ? '<div class="actions"><button type="button" class="btn ghost" data-action="lock">Lås nu</button><button type="button" class="btn ghost" data-action="pin-off">Fjern pinkode</button></div>' : '<p class="hint" style="margin-top:0">Med pinkode skal man logge ind, når appen åbnes.</p>'}</div>
     <button type="submit" class="btn block">Gem</button>
@@ -896,18 +924,15 @@ document.addEventListener('click', async (e) => {
     location.hash = '#/kontrakter';
     toast('Kontrakten er slettet');
   }
-  if (a === 'pdf-mail') {
+  if (a === 'do-print') { window.print(); }
+  if (a === 'pdf-mail' || a === 'pdf-share' || a === 'pdf-open') {
     const c = S.contracts.find((x) => x.id === el.dataset.id);
-    await mailContract(c);
-  }
-  if (a === 'pdf-share' || a === 'pdf-open') {
-    const c = S.contracts.find((x) => x.id === el.dataset.id);
-    el.disabled = true;
     try {
-      const file = pdfFile(c);
-      if (a === 'pdf-open') openFile(file);
-      else await shareFile(file, `Lejekontrakt ${c.no}`, `Hej ${c.renter.name}\n\nHer er din lejekontrakt fra ${c.company.name}.`);
-    } finally { el.disabled = false; }
+      if (!window.jspdf) throw new Error('PDF-modulet blev ikke indlæst. Genstart appen.');
+      if (a === 'pdf-mail') await mailContract(c);
+      else if (a === 'pdf-open') openFile(pdfFile(c));
+      else await shareFile(pdfFile(c), `Lejekontrakt ${c.no}`, `Hej ${c.renter.name}\n\nHer er din lejekontrakt fra ${c.company.name}.`);
+    } catch (err) { toast(`Fejl: ${err.message || err}`); }
   }
   if (a === 'bilag-send' && bilagFile) await shareFile(bilagFile, 'Bilag', S.settings.bilagEmail ? `Bilag til ${S.settings.bilagEmail}` : 'Bilag');
   if (a === 'share-car') { const car = S.cars.find((x) => x.id === el.dataset.id); await shareFile(carOfferPdf(car), car.name, offerText(car)); }
@@ -925,7 +950,7 @@ document.addEventListener('click', async (e) => {
 // ---------- Navigation ----------
 const ROUTES = [
   [/^#\/?$/, viewHome, 'home'], [/^#\/kontrakter$/, viewList, 'list'], [/^#\/vaelg-bil$/, viewPickCar, 'list'], [/^#\/bil\/(.+)$/, viewCar, 'home'], [/^#\/bil-ret\/(.+)$/, viewCarEdit, 'home'], [/^#\/udlej\/(.+)$/, viewRent, 'home'],
-  [/^#\/sign\/(.+)$/, viewSign, 'list'], [/^#\/k\/(.+)$/, viewContract, 'list'], [/^#\/retur\/(.+)$/, viewReturn, 'list'], [/^#\/ret-k\/(.+)$/, viewEditContract, 'list'],
+  [/^#\/sign\/(.+)$/, viewSign, 'list'], [/^#\/k\/(.+)$/, viewContract, 'list'], [/^#\/retur\/(.+)$/, viewReturn, 'list'], [/^#\/ret-k\/(.+)$/, viewEditContract, 'list'], [/^#\/print\/(.+)$/, viewPrint, 'list'],
   [/^#\/bilag$/, viewBilag, 'bilag'], [/^#\/indstillinger$/, viewSettings, 'settings']
 ];
 function route() {
