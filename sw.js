@@ -1,5 +1,5 @@
 // Gør appen hurtig og brugbar uden net. Hæv VERSION ved hver opdatering.
-const VERSION = 'hugos-biler-v8';
+const VERSION = 'hugos-biler-v9';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'terms.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

@@ -42,6 +42,7 @@ const DB = {
   get(store, key) { return this.run(store, 'readonly', (s) => s.get(key)); },
   all(store) { return this.run(store, 'readonly', (s) => s.getAll()); },
   put(store, val, key) { return this.run(store, 'readwrite', (s) => (key === undefined ? s.put(val) : s.put(val, key))); },
+  del(store, key) { return this.run(store, 'readwrite', (s) => s.delete(key)); },
   clear(store) { return this.run(store, 'readwrite', (s) => s.clear()); }
 };
 
@@ -454,6 +455,52 @@ function viewRent(carId) {
   });
 }
 
+// ---------- Ret kontrakt ----------
+function viewEditContract(id) {
+  const c = S.contracts.find((x) => x.id === id);
+  if (!c) return notFound();
+  setTop(`Ret ${c.no}`, `#/k/${id}`, c.renter.name);
+  const r = c.renter, p = c.price, months = p.months ?? Math.max(1, Math.round((p.days || 30) / 30));
+  view(`<form id="editk" novalidate>
+    ${c.sign ? '<p class="hint" style="margin:0 0 12px">Kontrakten er underskrevet. Gemmer du ændringer, fjernes underskrifterne, og kunden skal underskrive igen.</p>' : ''}
+    <p class="section-title">Lejer</p><div class="card">
+      ${fld('Navn', 'name', r.name)}${fld('Adresse', 'address', r.address)}
+      <div class="grid2">${fld('Postnr. og by', 'zipCity', r.zipCity)}${fld('Telefon', 'phone', r.phone, 'tel')}</div>
+      <div class="grid2">${fld('Kørekortnr.', 'license', r.license)}${fld('E-mail', 'email', r.email, 'email')}</div>
+      <div class="grid2">${fld('Fødselsdato', 'birth', r.birth, 'date')}${fld('Kørekort udstedt', 'licenseDate', r.licenseDate, 'date')}</div>
+      <div class="grid2">${fld('Ekstra fører', 'd2name', (c.driver2 && c.driver2.name) || '')}${fld('Hans kørekortnr.', 'd2license', (c.driver2 && c.driver2.license) || '')}</div></div>
+    <p class="section-title">Periode og pris</p><div class="card">
+      <div class="grid2">${fld('Fra', 'start', c.start, 'datetime-local')}${numFld('Antal måneder', 'months', months, 'step="1" min="1" inputmode="numeric"')}</div>
+      <div class="grid2">${numFld('Månedspris', 'monthPrice', p.monthPrice ?? Math.round(num(p.dayPrice) * 30))}${numFld('Km inkluderet i alt', 'kmIncluded', p.kmIncluded)}</div>
+      <div class="grid2">${numFld('Depositum', 'deposit', p.deposit)}${numFld('Selvrisiko', 'selfRisk', p.selfRisk)}</div>
+      ${fld('Tillæg', 'extraText', p.extraText || '')}
+      <div class="grid2">${numFld('Tillæg i kr.', 'extraAmount', p.extraAmount || '')}${numFld('Rabat i kr.', 'discount', p.discount || '')}</div></div>
+    <p class="section-title">Udlevering</p><div class="card">
+      <div class="grid2">${numFld('Km-stand', 'km', c.out.km)}${numFld('Brændstof (0-8)', 'fuel', c.out.fuel, 'min="0" max="8" step="1"')}</div>
+      <label class="fld">Skader og bemærkninger<textarea name="notes">${esc(c.out.notes || '')}</textarea></label></div>
+    <p class="err" id="err" hidden></p>
+    <button type="submit" class="btn block">Gem ændringer</button></form>`);
+  $('#editk').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target, g = (n) => f.elements[n].value.trim();
+    const renter = { ...r, name: g('name'), address: g('address'), zipCity: g('zipCity'), phone: g('phone'), license: g('license'), email: g('email'), birth: g('birth'), licenseDate: g('licenseDate') };
+    if (!renter.name || !renter.address || !renter.phone || !renter.license) return showErr('Udfyld navn, adresse, telefon og kørekortnr.');
+    if (renter.email && !/^\S+@\S+\.\S+$/.test(renter.email)) return showErr('E-mailadressen ser forkert ud');
+    if (!g('start')) return showErr('Udfyld startdato');
+    const m = Math.max(1, Math.round(num(g('months'))) || 1);
+    const price = { ...p, months: m, monthPrice: num(g('monthPrice')), kmIncluded: num(g('kmIncluded')), deposit: num(g('deposit')), selfRisk: num(g('selfRisk')),
+      extraText: g('extraText'), extraAmount: num(g('extraAmount')), discount: num(g('discount')) };
+    delete price.days; delete price.dayPrice;
+    if (price.monthPrice <= 0) return showErr('Udfyld månedspris');
+    const upd = { ...c, renter, driver2: { name: g('d2name'), license: g('d2license') }, start: g('start'), end: addMonths(g('start'), m), price,
+      out: { ...c.out, km: num(g('km')), fuel: Math.min(8, Math.max(0, Math.round(num(g('fuel'))))), notes: g('notes') },
+      sign: null, editedAt: new Date().toISOString(), editedBy: currentUser() };
+    await saveContract(upd);
+    location.hash = `#/k/${c.id}`;
+    toast(c.sign ? 'Gemt. Kunden skal underskrive igen' : 'Ændringerne er gemt');
+  });
+}
+
 // ---------- Underskriv på skærmen ----------
 function viewSign(id) {
   const c = S.contracts.find((x) => x.id === id);
@@ -529,10 +576,11 @@ function viewContract(id) {
     <div class="actions"><button class="btn ghost" data-action="pdf-open" data-id="${esc(c.id)}">Print</button><button class="btn ghost" data-action="pdf-share" data-id="${esc(c.id)}">Del PDF</button></div>
     ${c.sign ? '' : `<a class="btn ghost block" href="#/sign/${esc(c.id)}" style="margin-bottom:12px">Underskriv på skærmen i stedet</a>`}
     ${c.status === 'active' ? `<a class="btn lime block" href="#/retur/${esc(c.id)}">Registrér aflevering</a>` : ''}
+    <div class="actions" style="margin-top:10px"><a class="btn ghost" href="#/ret-k/${esc(c.id)}">Ret kontrakt</a><button class="btn ghost danger" data-action="k-del" data-id="${esc(c.id)}">Slet kontrakt</button></div>
     <p class="section-title">Lejer</p><div class="sum">${kv('Telefon', c.renter.phone)}${kv('E-mail', c.renter.email)}${kv('Adresse', [c.renter.address, c.renter.zipCity].filter(Boolean).join(', '))}${kv('Fødselsdato', fmtDate(c.renter.birth))}${kv('Kørekort', c.renter.license)}${kv('Ekstra fører', c.driver2 && c.driver2.name ? `${c.driver2.name} (${c.driver2.license})` : '')}</div>
     <p class="section-title">Pris</p><div class="sum">${kv(`Leje ${c.price.months !== undefined ? mdTxt(c.price.months) : c.price.days + ' dage'}`, kr(t.rent))}${c.price.extraAmount ? kv(`Tillæg${c.price.extraText ? ': ' + c.price.extraText : ''}`, kr(c.price.extraAmount)) : ''}${c.price.discount ? kv('Rabat', '-' + kr(c.price.discount)) : ''}
       <div class="kv total"><span>I alt inkl. moms</span><b>${kr(t.total)}</b></div>${kv('Depositum', kr(c.price.deposit))}${kv('Km inkluderet', `${c.price.kmIncluded} km`)}${kv('Ekstra km', `${kr(c.price.extraKm)} pr. km`)}${kv('Selvrisiko', kr(c.price.selfRisk))}</div>
-    <p class="section-title">Udlevering</p><div class="sum">${kv('Km-stand', `${c.out.km} km`)}${kv('Brændstof', `${c.out.fuel}/8`)}${kv('Skader', c.out.notes || 'Ingen noteret')}${kv('Fotos', `${c.out.photos.length} stk.`)}${kv('Oprettet af', c.createdBy)}${c.decl ? kv('Tro og love', 'Afgivet') + kv('ID og kørekort', `Kontrolleret af ${c.decl.idCheckedBy || 'medarbejder'}`) : ''}${kv('Underskrift', c.sign ? `Digital, ${fmt(c.sign.at)} af ${c.sign.lessorName}` : 'På papir')}</div>
+    <p class="section-title">Udlevering</p><div class="sum">${kv('Km-stand', `${c.out.km} km`)}${kv('Brændstof', `${c.out.fuel}/8`)}${kv('Skader', c.out.notes || 'Ingen noteret')}${kv('Fotos', `${c.out.photos.length} stk.`)}${kv('Oprettet af', c.createdBy)}${c.editedAt ? kv('Sidst rettet', `${fmt(c.editedAt)} af ${c.editedBy || ''}`) : ''}${c.decl ? kv('Tro og love', 'Afgivet') + kv('ID og kørekort', `Kontrolleret af ${c.decl.idCheckedBy || 'medarbejder'}`) : ''}${kv('Underskrift', c.sign ? `Digital, ${fmt(c.sign.at)} af ${c.sign.lessorName}` : 'På papir')}</div>
     ${r ? `<p class="section-title">Aflevering</p><div class="sum">${kv('Afleveret', fmt(r.at))}${kv('Km-stand', `${r.km} km (kørt ${r.driven} km)`)}${kv('Brændstof', `${r.fuel}/8`)}${kv('Nye skader', r.notes || 'Ingen noteret')}
       ${r.extraKmCost ? kv(`Ekstra km (${r.over} km)`, kr(r.extraKmCost)) : ''}${r.fuelCost ? kv('Brændstof', kr(r.fuelCost)) : ''}${r.lateCost ? kv('For sen aflevering', kr(r.lateCost)) : ''}${r.otherAmount ? kv(r.otherText || 'Andet', kr(r.otherAmount)) : ''}
       <div class="kv total"><span>Efterregning</span><b>${kr(r.due)}</b></div></div>` : ''}`);
@@ -840,6 +888,14 @@ document.addEventListener('click', async (e) => {
   if (a === 'pin-off') { S.settings.pinHash = ''; await saveSettings(); toast('Pinkoden er fjernet'); viewSettings(); }
   if (a === 'sig-clear') pads[el.dataset.pad].clear();
   if (a === 'photo-del') { const set = photoSets[el.dataset.key]; set.arr.splice(Number(el.dataset.i), 1); $(`#th-${el.dataset.key}`).innerHTML = thumbs(el.dataset.key); }
+  if (a === 'k-del') {
+    const c = S.contracts.find((x) => x.id === el.dataset.id);
+    if (!c || !confirm(`Slet kontrakt ${c.no} med ${c.renter.name}?\n\nDen kan ikke gendannes. Husk at regnskabsbilag skal gemmes i 5 år.`)) return;
+    await DB.del('contracts', c.id);
+    S.contracts = S.contracts.filter((x) => x.id !== c.id);
+    location.hash = '#/kontrakter';
+    toast('Kontrakten er slettet');
+  }
   if (a === 'pdf-mail') {
     const c = S.contracts.find((x) => x.id === el.dataset.id);
     await mailContract(c);
@@ -869,7 +925,7 @@ document.addEventListener('click', async (e) => {
 // ---------- Navigation ----------
 const ROUTES = [
   [/^#\/?$/, viewHome, 'home'], [/^#\/kontrakter$/, viewList, 'list'], [/^#\/vaelg-bil$/, viewPickCar, 'list'], [/^#\/bil\/(.+)$/, viewCar, 'home'], [/^#\/bil-ret\/(.+)$/, viewCarEdit, 'home'], [/^#\/udlej\/(.+)$/, viewRent, 'home'],
-  [/^#\/sign\/(.+)$/, viewSign, 'list'], [/^#\/k\/(.+)$/, viewContract, 'list'], [/^#\/retur\/(.+)$/, viewReturn, 'list'],
+  [/^#\/sign\/(.+)$/, viewSign, 'list'], [/^#\/k\/(.+)$/, viewContract, 'list'], [/^#\/retur\/(.+)$/, viewReturn, 'list'], [/^#\/ret-k\/(.+)$/, viewEditContract, 'list'],
   [/^#\/bilag$/, viewBilag, 'bilag'], [/^#\/indstillinger$/, viewSettings, 'settings']
 ];
 function route() {

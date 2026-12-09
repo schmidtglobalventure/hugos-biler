@@ -158,3 +158,4 @@ body.locked .tabs { display: none; }
 .card details.more.inner { padding: 0; margin: 0 0 4px; }
 .card details.more.inner .terms { white-space: pre-line; }
 .terms { white-space: pre-line; }
+.btn.danger { color: #b3261e; border-color: #f0c7c2; }
