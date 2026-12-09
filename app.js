@@ -47,7 +47,7 @@ const DB = {
 };
 
 const DEFAULT_SETTINGS = {
-  company: { name: 'Hugos Biler', cvr: '45843505', address: 'Tjærebyvej 230', zipCity: '4030 Tune', phone: '31 70 00 32', email: 'info@hugosbiler.dk' },
+  company: { name: 'Hugos Biler', cvr: '45843505', address: 'Tjærebyvej 230', zipCity: '4030 Tune', phone: '60 37 82 29', email: 'info@hugosbiler.dk' },
   bilagEmail: '', pinHash: '', users: ['Noah', 'MASRI', 'LAID'], minAge: 23, fuelFee: 250, adminFee: 150, depositDays: 7, nextNo: 1, terms: ''
 };
 const DEMO_CARS = [
@@ -82,6 +82,7 @@ async function load() {
   S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), company: { ...DEFAULT_SETTINGS.company } };
   for (const [k, v] of Object.entries((st && st.company) || {})) if (v) S.settings.company[k] = v;
   await loadLogo();
+  for (const k of ['phone']) if (['31 70 00 32', '31700032', '+4531700032'].includes(String(S.settings.company[k] || '').trim())) S.settings.company[k] = '60 37 82 29';
   S.settings.users = (S.settings.users || []).map((u) => (u === 'Diktatoren' ? 'Noah' : u));
   try { if (localStorage.getItem('hb-user') === 'Diktatoren') localStorage.setItem('hb-user', 'Noah'); } catch {}
   S.cars = ((await DB.get('kv', 'cars')) || DEMO_CARS.map((c) => ({ ...c }))).map((c) => ({ ...c,
@@ -885,7 +886,7 @@ function viewSettings() {
     <p class="section-title">Brugere</p><div class="card"><p class="hint" style="margin-top:0">Logget ind som <b>${esc(currentUser())}</b></p><br>
       <label class="fld">Brugere (én pr. linje)<textarea name="users" rows="4">${esc(st.users.join('\n'))}</textarea></label>
       <button type="button" class="btn ghost block" data-action="switch-user">Skift bruger</button></div>
-    <p class="hint" style="text-align:center;margin-top:16px">Appversion 13</p>
+    <p class="hint" style="text-align:center;margin-top:16px">Appversion 14</p>
     <p class="section-title">Pinkode</p><div class="card">${fld(st.pinHash ? 'Skift pinkode' : 'Pinkode til appen <span class="opt">(4-6 cifre)</span>', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
       ${st.pinHash ? '<div class="actions"><button type="button" class="btn ghost" data-action="lock">Lås nu</button><button type="button" class="btn ghost" data-action="pin-off">Fjern pinkode</button></div>' : '<p class="hint" style="margin-top:0">Med pinkode skal man logge ind, når appen åbnes.</p>'}</div>
     <button type="submit" class="btn block">Gem</button>
