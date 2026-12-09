@@ -1,6 +1,6 @@
 // Gør appen hurtig og brugbar uden net. Hæv VERSION ved hver opdatering.
-const VERSION = 'hugos-biler-v14';
-const FILES = ['./', 'index.html', 'app.css?v=14', 'app.js?v=14', 'terms.js?v=14', 'vendor/jspdf.umd.min.js?v=14', 'manifest.webmanifest',
+const VERSION = 'hugos-biler-v16';
+const FILES = ['./', 'index.html', 'app.css?v=16', 'app.js?v=16', 'terms.js?v=16', 'vendor/jspdf.umd.min.js?v=16', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => Promise.all(FILES.map((f) => c.add(new Request(f, { cache: 'reload' })))))); self.skipWaiting(); });

@@ -67,6 +67,31 @@ async function loadLogo() {
     if (r.ok && (r.headers.get('content-type') || '').startsWith('image/')) S.logo = await imgSize(await readDataUrl(await r.blob()));
   } catch {}
 }
+const RED = [217, 48, 36];
+const wordmarkHtml = (name) => { const [a, ...b] = String(name || 'Hugos Biler').toUpperCase().split(' '); return `${esc(a)}${b.length ? ` <span class="red">${esc(b.join(' '))}</span>` : ''}`; };
+function pdfWordmark(doc, x, y, size) {
+  const [a, ...b] = String((S.settings.company.name) || 'Hugos Biler').toUpperCase().split(' ');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(size); doc.setTextColor(255, 255, 255); doc.text(a, x, y);
+  if (b.length) { doc.setTextColor(...RED); doc.text(' ' + b.join(' '), x + doc.getTextWidth(a), y); }
+}
+// Hugos Biler-skiltet (sving over bilen, navn og undertekst) tegnet som vektor. Bruges når der ikke er uploadet en logofil.
+const brandSvg = (cls = '') => `<svg class="brand ${cls}" viewBox="0 0 260 80" role="img" aria-label="Hugos Biler Autohandel og Værksted" xmlns="http://www.w3.org/2000/svg">
+  <path d="M6 37 C48 6 128 -5 198 13 C226 21 246 28 257 23 C232 35 120 33 6 37 Z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
+  <text x="32" y="58" font-family="Poppins,Arial,sans-serif" font-weight="700" font-size="30" textLength="200" lengthAdjust="spacingAndGlyphs" fill="#fff">HUGOS <tspan fill="#d93024">BILER</tspan></text>
+  <text x="32" y="75" font-family="Poppins,Arial,sans-serif" font-weight="500" font-size="8.5" textLength="200" lengthAdjust="spacing" fill="#cfcaca">AUTOHANDEL &amp; VÆRKSTED</text></svg>`;
+function pdfBrand(doc, x, y, w) { // w = bredde i mm, højde ≈ w*80/260
+  const k = w / 260, P = (px, py) => [x + px * k, y + py * k];
+  doc.setDrawColor(255, 255, 255); doc.setLineWidth(0.5);
+  const pts = [[6, 37], [48, 6, 128, -5, 198, 13], [226, 21, 246, 28, 257, 23], [232, 35, 120, 33, 6, 37]];
+  let [sx, sy] = P(...pts[0]); let cx = sx, cy = sy;
+  const segs = pts.slice(1).map((c) => { const a = P(c[0], c[1]), b = P(c[2], c[3]), e = P(c[4], c[5]); const r = [a[0] - cx, a[1] - cy, b[0] - cx, b[1] - cy, e[0] - cx, e[1] - cy]; cx = e[0]; cy = e[1]; return r; });
+  doc.lines(segs, sx, sy, [1, 1], 'S', true);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(w * 0.37);
+  const [tx, ty] = P(32, 58); doc.setTextColor(255, 255, 255); doc.text('HUGOS', tx, ty);
+  doc.setTextColor(...RED); doc.text(' BILER', tx + doc.getTextWidth('HUGOS'), ty);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(w * 0.085); doc.setTextColor(207, 202, 202);
+  const [cx2, cy2] = P(32, 75); doc.text('AUTOHANDEL & VÆRKSTED', cx2, cy2, { charSpace: 0.35 });
+}
 // Tegner logoet i en PDF (inden for maxW x maxH mm). Returnerer true hvis det blev tegnet.
 function pdfLogo(doc, x, y, maxW, maxH) {
   if (!S.logo) return false;
@@ -120,7 +145,7 @@ function suggestReturn(c, r) {
 
 // ---------- Skærm-rammer ----------
 function setTop(title, back, sub) {
-  $('#top').innerHTML = `${back ? `<a class="back" href="${back}" aria-label="Tilbage">${ICON_BACK}</a>` : (S.logo ? `<img class="logo-img" src="${S.logo.src}" alt="${esc(S.settings.company.name)}">` : `<span class="logo">${esc(initials(S.settings.company.name))}</span>`)}
+  $('#top').innerHTML = `${back ? `<a class="back" href="${back}" aria-label="Tilbage">${ICON_BACK}</a>` : (S.logo ? `<img class="logo-img" src="${S.logo.src}" alt="${esc(S.settings.company.name)}">` : brandSvg('hdr'))}
     <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div>`;
 }
 const view = (html) => { $('#view').innerHTML = html; };
@@ -336,11 +361,11 @@ function viewCarEdit(id) {
 // ---------- Del med kunder ----------
 function pdfHeader(doc, title, sub) {
   const co = S.settings.company;
-  doc.setFillColor(14, 27, 44); doc.rect(0, 0, 210, 30, 'F');
-  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); if (!pdfLogo(doc, 16, 6, 62, 16)) doc.text(co.name, 16, 14);
+  doc.setFillColor(0, 0, 0); doc.rect(0, 0, 210, 30, 'F'); doc.setFillColor(...RED); doc.rect(0, 30, 210, 1.4, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); if (!pdfLogo(doc, 16, 6, 62, 16)) pdfBrand(doc, 14, 2, 56);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(200, 208, 218);
-  doc.text([[co.address, co.zipCity].filter(Boolean).join(', '), co.phone, co.email].filter(Boolean).join('  ·  '), 16, 22);
-  doc.setTextColor(200, 242, 92); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(title, 194, 14, { align: 'right' });
+  doc.text([[co.address, co.zipCity].filter(Boolean).join(', '), co.phone, co.email].filter(Boolean).join('  ·  '), 16, 27);
+  doc.setTextColor(...RED); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(title, 194, 14, { align: 'right' });
   doc.setTextColor(255, 255, 255); doc.setFontSize(10); doc.text(sub, 194, 22, { align: 'right' });
 }
 function carOfferPdf(car) {
@@ -490,7 +515,7 @@ function printHtml(c) {
   const paras = (txt) => String(txt || '').split(/\n\s*\n|\n/).filter((x) => x.trim()).map((x) => `<p>${esc(x.trim())}</p>`).join('');
   const sig = (img, role, name, at) => `<div class="sig">${img ? `<img src="${img.src}" alt="">` : '<div class="sigspace"></div>'}<div class="sigline"></div><b>${esc(name || '')}</b><br><small>${esc(role)} · ${at ? esc(fmt(at)) : 'Dato:'}</small></div>`;
   const sg = c.sign || {};
-  return `<div class="doc"><div class="doc-head"><div>${S.logo ? `<img class="doc-logo" src="${S.logo.src}" alt="${esc(co.name)}">` : `<h2>${esc(co.name)}</h2>`}<small>${esc([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? 'CVR ' + co.cvr : '', co.phone].filter(Boolean).join(' · '))}</small></div><div class="r"><h3>LEJEKONTRAKT</h3><b>${esc(c.no)}</b></div></div>
+  return `<div class="doc"><div class="doc-head"><div>${S.logo ? `<img class="doc-logo" src="${S.logo.src}" alt="${esc(co.name)}">` : brandSvg('docbrand')}<small>${esc([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? 'CVR ' + co.cvr : '', co.phone].filter(Boolean).join(' · '))}</small></div><div class="r"><h3>LEJEKONTRAKT</h3><b>${esc(c.no)}</b></div></div>
     <h4>Lejer</h4><table>${row('Navn', r.name)}${row('Adresse', [r.address, r.zipCity].filter(Boolean).join(', '))}${row('Telefon', r.phone)}${row('E-mail', r.email)}${row('Fødselsdato', fmtDate(r.birth))}${row('Kørekortnr.', r.license)}${row('Ekstra fører', c.driver2 && c.driver2.name ? `${c.driver2.name}, kørekortnr. ${c.driver2.license}` : '')}</table>
     <h4>Køretøj og lejeperiode</h4><table>${row('Bil', c.car.name)}${row('Registreringsnr.', c.car.reg)}${row('Udlevering', fmt(c.start))}${row('Aflevering', fmt(c.end))}${row('Lejeperiode', c.price.months !== undefined ? mdTxt(c.price.months) : c.price.days + ' dage')}</table>
     <h4>Pris</h4><table>${row('Månedspris inkl. moms', c.price.monthPrice !== undefined ? kr(c.price.monthPrice) : kr(c.price.dayPrice))}${row('Leje i alt', kr(t.rent))}${c.price.extraAmount ? row('Tillæg' + (c.price.extraText ? ': ' + c.price.extraText : ''), kr(c.price.extraAmount)) : ''}${c.price.discount ? row('Rabat', '-' + kr(c.price.discount)) : ''}${row('I alt inkl. moms', kr(t.total))}${row('Depositum', kr(c.price.deposit))}${row('Km inkluderet', c.price.kmIncluded + ' km')}${row('Pris pr. ekstra km', kr(c.price.extraKm))}${row('Selvrisiko pr. skade', kr(c.price.selfRisk))}</table>
@@ -601,13 +626,13 @@ const setUser = (u) => { try { u ? localStorage.setItem('hb-user', u) : localSto
 function viewWho() {
   document.body.classList.add('locked');
   setTop(S.settings.company.name, null, 'Log ind');
-  view(`<div class="card center" style="margin-top:30px"><h2>Hvem bruger appen?</h2><p class="hint">Vælg dit navn</p><br>
+  view(`<div class="brand-wrap">${S.logo ? `<img class="brand big" src="${S.logo.src}" alt="">` : brandSvg('big')}</div><div class="card center" style="margin-top:14px"><h2 style="margin-top:6px">Hvem bruger appen?</h2><p class="hint">Vælg dit navn</p><br>
     <div style="display:grid;gap:10px">${S.settings.users.map((u) => `<button class="btn block" data-action="pick-user" data-user="${esc(u)}">${esc(u)}</button>`).join('')}</div></div>`);
 }
 function viewLock() {
   document.body.classList.add('locked');
   setTop(S.settings.company.name, null, 'Log ind');
-  view(`<form id="lock" class="card center" novalidate style="margin-top:40px"><h2>Indtast pinkode</h2>
+  view(`<div class="brand-wrap">${S.logo ? `<img class="brand big" src="${S.logo.src}" alt="">` : brandSvg('big')}</div><form id="lock" class="card center" novalidate style="margin-top:14px"><h2 style="margin-top:6px">Indtast pinkode</h2>
     <input class="search pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" aria-label="Pinkode" autofocus>
     <p class="err" id="err" hidden></p><button class="btn block" type="submit">Log ind</button></form>`);
   $('#lock').addEventListener('submit', async (e) => {
@@ -704,12 +729,12 @@ function buildPdf(c) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   doc.setLineHeightFactor(1.4);
   const co = c.company || S.settings.company;
-  const W = 210, M = 16, R = W - M, NAVY = [14, 27, 44], MUTED = [91, 101, 117], LIME = [200, 242, 92];
+  const W = 210, M = 16, R = W - M, NAVY = [17, 14, 15], MUTED = [100, 96, 97], LIME = RED;
   let y = 0;
   const ensure = (h) => { if (y + h > 280) { doc.addPage(); y = M; } };
   const section = (t) => {
     ensure(18); y += 3;
-    doc.setFillColor(243, 244, 238); doc.roundedRect(M, y, W - 2 * M, 8, 1.5, 1.5, 'F');
+    doc.setFillColor(244, 241, 241); doc.roundedRect(M, y, W - 2 * M, 8, 1.5, 1.5, 'F'); doc.setFillColor(...RED); doc.rect(M, y, 1.6, 8, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(...NAVY); doc.text(t, M + 3, y + 5.5); y += 13;
   };
   const rows = (list) => {
@@ -732,10 +757,10 @@ function buildPdf(c) {
   const fit = (img, bw, bh) => { const s = Math.min(bw / img.w, bh / img.h); return [img.w * s, img.h * s]; };
 
   // Topbjælke
-  doc.setFillColor(...NAVY); doc.rect(0, 0, W, 30, 'F');
-  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); if (!pdfLogo(doc, M, 6, 62, 16)) doc.text(co.name, M, 14);
+  doc.setFillColor(0, 0, 0); doc.rect(0, 0, W, 30, 'F'); doc.setFillColor(...RED); doc.rect(0, 30, W, 1.4, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); if (!pdfLogo(doc, M, 6, 62, 16)) pdfBrand(doc, M - 2, 2, 56);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(200, 208, 218);
-  doc.text([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? `CVR ${co.cvr}` : '', co.phone].filter(Boolean).join('  ·  '), M, 22);
+  doc.text([[co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? `CVR ${co.cvr}` : '', co.phone].filter(Boolean).join('  ·  '), M, 27);
   doc.setTextColor(...LIME); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text('LEJEKONTRAKT', R, 14, { align: 'right' });
   doc.setTextColor(255, 255, 255); doc.setFontSize(10); doc.text(c.no, R, 22, { align: 'right' });
   y = 38;
@@ -886,7 +911,7 @@ function viewSettings() {
     <p class="section-title">Brugere</p><div class="card"><p class="hint" style="margin-top:0">Logget ind som <b>${esc(currentUser())}</b></p><br>
       <label class="fld">Brugere (én pr. linje)<textarea name="users" rows="4">${esc(st.users.join('\n'))}</textarea></label>
       <button type="button" class="btn ghost block" data-action="switch-user">Skift bruger</button></div>
-    <p class="hint" style="text-align:center;margin-top:16px">Appversion 14</p>
+    <p class="hint" style="text-align:center;margin-top:16px">Appversion 16</p>
     <p class="section-title">Pinkode</p><div class="card">${fld(st.pinHash ? 'Skift pinkode' : 'Pinkode til appen <span class="opt">(4-6 cifre)</span>', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
       ${st.pinHash ? '<div class="actions"><button type="button" class="btn ghost" data-action="lock">Lås nu</button><button type="button" class="btn ghost" data-action="pin-off">Fjern pinkode</button></div>' : '<p class="hint" style="margin-top:0">Med pinkode skal man logge ind, når appen åbnes.</p>'}</div>
     <button type="submit" class="btn block">Gem</button>
