@@ -56,7 +56,7 @@ const DEMO_CARS = [
   { id: 'demo3', name: 'Toyota Proace varevogn (eksempel)', reg: 'EF 24 680', km: 102300, notes: 'Diesel, 3 sæder', monthPrice: 8995, kmPerMonth: 1500, extraKm: 3, deposit: 5000, selfRisk: 7500 }
 ];
 
-const S = { settings: null, cars: [], contracts: [], logo: null };
+const S = { settings: null, cars: [], contracts: [], logo: null, log: [] };
 const imgSize = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok({ src, w: i.naturalWidth, h: i.naturalHeight }); i.onerror = no; i.src = src; });
 const readDataUrl = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
 async function loadLogo() {
@@ -114,13 +114,25 @@ async function load() {
     monthPrice: c.monthPrice ?? Math.round(num(c.dayPrice) * 30), kmPerMonth: c.kmPerMonth ?? Math.round(num(c.kmPerDay) * 30) }));
   S.contracts = (await DB.all('contracts')).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   for (const c of S.contracts) if (c.createdBy === 'Diktatoren') c.createdBy = 'Noah';
+  S.log = (await DB.get('kv', 'log')) || [];
+  S.settings.userPins = S.settings.userPins || {};
 }
 const saveSettings = () => DB.put('kv', S.settings, 'settings');
 const saveCars = () => DB.put('kv', S.cars, 'cars');
+async function logAct(text) {
+  S.log.unshift({ at: new Date().toISOString(), user: currentUser() || '', text });
+  S.log = S.log.slice(0, 300);
+  try { await DB.put('kv', S.log, 'log'); } catch {}
+}
 async function saveContract(c) {
   await DB.put('contracts', c);
-  const i = S.contracts.findIndex((x) => x.id === c.id);
+  const i = S.contracts.findIndex((x) => x.id === c.id), old = i >= 0 ? S.contracts[i] : null;
   if (i >= 0) S.contracts[i] = c; else S.contracts.unshift(c);
+  const who = `${c.no} (${c.renter.name})`;
+  if (!old) await logAct(`Oprettede kontrakt ${who}`);
+  else if (c.sign && !old.sign) await logAct(`Kunden underskrev ${who}`);
+  else if (c.status === 'closed' && old.status !== 'closed') await logAct(`Registrerede aflevering af ${who}`);
+  else if (c.editedAt && c.editedAt !== old.editedAt) await logAct(`Rettede kontrakt ${who}`);
 }
 
 // ---------- Beregninger ----------
@@ -146,7 +158,8 @@ function suggestReturn(c, r) {
 // ---------- Skærm-rammer ----------
 function setTop(title, back, sub) {
   $('#top').innerHTML = `${back ? `<a class="back" href="${back}" aria-label="Tilbage">${ICON_BACK}</a>` : (S.logo ? `<img class="logo-img" src="${S.logo.src}" alt="${esc(S.settings.company.name)}">` : brandSvg('hdr'))}
-    <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div>`;
+    <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div>
+    ${currentUser() && !document.body.classList.contains('locked') ? `<button class="who-chip" data-action="switch-user" aria-label="Skift bruger"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>${esc(currentUser())}</button>` : ''}`;
 }
 const view = (html) => { $('#view').innerHTML = html; };
 let toastTimer;
@@ -185,12 +198,28 @@ function carPill(c, car) {
   if (!c) return '<span class="pill ok">Ledig</span>';
   return new Date(c.end) < new Date() ? '<span class="pill warn">Over tid</span>' : '<span class="pill dark">Udlejet</span>';
 }
+function alerts() {
+  const now = new Date(), out = [], days = (d) => Math.ceil((new Date(d) - now) / 864e5);
+  for (const c of S.contracts.filter((x) => x.status === 'active')) {
+    const d = days(c.end), href = `#/k/${c.id}`;
+    if (d < 0) out.push({ w: 1, text: `${c.renter.name}: ${c.car.name} er ${-d} dag${-d === 1 ? '' : 'e'} over tid`, href });
+    else if (d <= 7) out.push({ w: 0, text: `${c.renter.name}: ${c.car.name} skal afleveres ${d === 0 ? 'i dag' : `om ${d} dag${d === 1 ? '' : 'e'}`}`, href });
+  }
+  for (const car of S.cars) for (const [k, label] of [['syn', 'Syn'], ['insurance', 'Forsikring']]) {
+    if (!car[k]) continue; const d = days(car[k]), href = `#/bil-ret/${car.id}`;
+    if (d < 0) out.push({ w: 1, text: `${car.name} (${car.reg}): ${label} udløb ${fmtDate(car[k])}`, href });
+    else if (d <= 30) out.push({ w: 0, text: `${car.name} (${car.reg}): ${label} udløber om ${d} dag${d === 1 ? '' : 'e'}`, href });
+  }
+  return out.sort((a, b) => b.w - a.w);
+}
 function viewHome() {
   setTop(S.settings.company.name, null, `Firmabiler · logget ind som ${currentUser()}`);
   const now = new Date();
   const active = S.contracts.filter((c) => c.status === 'active');
   const dueToday = active.filter((c) => new Date(c.end).toDateString() === now.toDateString() || new Date(c.end) < now).length;
+  const al = alerts();
   view(`${installBanner()}
+    ${al.length ? `<div class="card alerts"><b>Opmærksomhed (${al.length})</b>${al.slice(0, 8).map((x) => `<a class="alert ${x.w ? 'warn' : ''}" href="${x.href}">${esc(x.text)}</a>`).join('')}</div>` : ''}
     <div class="stats">
       <div class="stat"><small>Ledige</small><b>${S.cars.filter((car) => !car.workshop && !carStatus(car)).length}</b></div>
       <div class="stat"><small>Udlejet</small><b>${active.length}</b></div>
@@ -339,6 +368,7 @@ function viewCarEdit(id) {
       <div class="grid2">${numFld('Månedspris inkl. moms', 'monthPrice', car.monthPrice)}${numFld('Km inkl. pr. måned', 'kmPerMonth', car.kmPerMonth)}</div>
       <div class="grid2">${numFld('Pris pr. ekstra km', 'extraKm', car.extraKm)}${numFld('Depositum', 'deposit', car.deposit)}</div>
       ${numFld('Selvrisiko pr. skade', 'selfRisk', car.selfRisk)}</div>
+    <p class="section-title">Påmindelser</p><div class="card"><div class="grid2">${fld('Syn senest', 'syn', car.syn || '', 'date')}${fld('Forsikring udløber', 'insurance', car.insurance || '', 'date')}</div><p class="hint" style="margin-top:0">Appen minder jer om det på forsiden 30 dage før.</p></div>
     <label class="check"><input type="checkbox" name="workshop" ${car.workshop ? 'checked' : ''}> <span>Bilen er på værksted og kan ikke lejes ud lige nu</span></label>
     <p class="err" id="err" hidden></p>
     <button type="submit" class="btn block">${isNew ? 'Tilføj bil' : 'Gem ændringer'}</button>
@@ -350,9 +380,9 @@ function viewCarEdit(id) {
     if (!g('name') || !g('reg')) return showErr('Udfyld bil og nummerplade');
     if (num(g('monthPrice')) <= 0) return showErr('Udfyld månedspris');
     Object.assign(car, { name: g('name'), reg: g('reg').toUpperCase(), km: num(g('km')), notes: g('notes'), photo: photos[0] || null,
-      monthPrice: num(g('monthPrice')), kmPerMonth: num(g('kmPerMonth')), extraKm: num(g('extraKm')), deposit: num(g('deposit')), selfRisk: num(g('selfRisk')), workshop: f.workshop.checked });
+      monthPrice: num(g('monthPrice')), kmPerMonth: num(g('kmPerMonth')), extraKm: num(g('extraKm')), deposit: num(g('deposit')), selfRisk: num(g('selfRisk')), workshop: f.workshop.checked, syn: g('syn'), insurance: g('insurance') });
     if (isNew) S.cars.push(car);
-    await saveCars();
+    await saveCars(); await logAct(`${isNew ? 'Tilføjede' : 'Rettede'} bil ${car.name} (${car.reg})`);
     location.hash = `#/bil/${car.id}`;
     toast(isNew ? 'Bilen er tilføjet' : 'Gemt');
   });
@@ -508,6 +538,46 @@ function viewRent(carId) {
   });
 }
 
+// ---------- Faktura (månedlig) ----------
+function invoiceNo(c, k) { return `F-${c.no}-${k}`; }
+function invoicePdf(c, k, invDate) {
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4' }), co = c.company || S.settings.company, no = invoiceNo(c, k);
+  pdfHeader(doc, 'FAKTURA', no);
+  const amt = num(c.price.monthPrice), vat = Math.round(amt * 0.2 * 100) / 100, ex = Math.round((amt - vat) * 100) / 100, r = c.renter;
+  const from = addMonths(c.start, k - 1), to = addMonths(c.start, k), due = new Date(invDate); due.setDate(due.getDate() + 8);
+  const ink = [17, 14, 15], line = (t, x, y, o) => doc.text(String(t), x, y, o);
+  doc.setTextColor(...ink); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); line('Faktura til', 16, 46);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
+  [r.name, r.address, r.zipCity, r.email].filter(Boolean).forEach((t, i) => line(t, 16, 53 + i * 5.5));
+  const meta = [['Fakturanr.', no], ['Fakturadato', fmtDate(invDate)], ['Forfaldsdato', fmtDate(toLocal(due).slice(0, 10))], ['Kontrakt', c.no]];
+  meta.forEach(([a, b], i) => { doc.setFont('helvetica', 'normal'); doc.setTextColor(100, 96, 97); line(a, 120, 46 + i * 6); doc.setFont('helvetica', 'bold'); doc.setTextColor(...ink); line(b, 194, 46 + i * 6, { align: 'right' }); });
+  let y = 90; doc.setFillColor(244, 241, 241); doc.rect(16, y, 178, 8, 'F'); doc.setFillColor(...RED); doc.rect(16, y, 1.6, 8, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); line('Beskrivelse', 20, y + 5.5); line('Beløb', 190, y + 5.5, { align: 'right' });
+  y += 16; doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
+  const desc = doc.splitTextToSize(`Leje af ${c.car.name} (${c.car.reg}), måned ${k} af ${c.price.months || k}. Periode ${fmtShort(from)} - ${fmtShort(to)}`, 130);
+  doc.text(desc, 20, y); line(kr(ex), 190, y, { align: 'right' }); y += desc.length * 5.5 + 6;
+  line('Moms 25 %', 20, y); line(kr(vat), 190, y, { align: 'right' }); y += 4;
+  doc.setDrawColor(200, 195, 196); doc.line(16, y, 194, y); y += 8;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12); line('I alt at betale (inkl. moms)', 20, y); line(kr(amt), 190, y, { align: 'right' });
+  y += 18; doc.setFontSize(10); line('Betaling', 16, y); doc.setFont('helvetica', 'normal'); y += 6;
+  const pay = doc.splitTextToSize(`${co.bank ? co.bank + '. ' : ''}Angiv fakturanr. ${no} ved betaling. Betalingsfrist 8 dage.`, 178); doc.text(pay, 16, y);
+  doc.setFontSize(8.5); doc.setTextColor(100, 96, 97);
+  line([co.name, [co.address, co.zipCity].filter(Boolean).join(', '), co.cvr ? `CVR ${co.cvr}` : '', co.phone, co.email].filter(Boolean).join('  ·  '), 105, 285, { align: 'center' });
+  return new File([doc.output('blob')], `Faktura ${no}.pdf`, { type: 'application/pdf' });
+}
+function viewInvoice(id) {
+  const c = S.contracts.find((x) => x.id === id);
+  if (!c || c.price.monthPrice === undefined) return notFound();
+  const n = Math.max(1, c.price.months || 1);
+  setTop('Månedlig faktura', `#/k/${id}`, `${c.no} · ${c.renter.name}`);
+  const cur = Math.min(n, Math.max(1, Math.floor((Date.now() - new Date(c.start)) / (30.44 * 864e5)) + 1));
+  view(`<div class="card"><label class="fld">Hvilken måned?<select name="k" id="invk">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${i + 1 === cur ? 'selected' : ''}>Måned ${i + 1} (${fmtDate(addMonths(c.start, i).slice(0, 10))} til ${fmtDate(addMonths(c.start, i + 1).slice(0, 10))})</option>`).join('')}</select></label>
+    ${fld('Fakturadato', 'invdate', toLocal(new Date()).slice(0, 10), 'date')}
+    <p class="hint" style="margin:0">Beløb: ${kr(c.price.monthPrice)} inkl. moms. Betalingsfrist 8 dage.${S.settings.company.bank ? '' : ' Tilføj betalingsoplysninger under Mere, så de står på fakturaen.'}</p></div>
+    <button class="btn block" data-action="inv-mail" data-id="${esc(c.id)}">Send faktura på mail</button>
+    <button class="btn ghost block" style="margin-top:10px" data-action="inv-pdf" data-id="${esc(c.id)}">Hent / del PDF</button>`);
+}
+
 // ---------- Printvisning (virker uden PDF) ----------
 function printHtml(c) {
   const co = c.company || S.settings.company, t = calc(c), r = c.renter;
@@ -629,6 +699,19 @@ function viewWho() {
   view(`<div class="brand-wrap">${S.logo ? `<img class="brand big" src="${S.logo.src}" alt="">` : brandSvg('big')}</div><div class="card center" style="margin-top:14px"><h2 style="margin-top:6px">Hvem bruger appen?</h2><p class="hint">Vælg dit navn</p><br>
     <div style="display:grid;gap:10px">${S.settings.users.map((u) => `<button class="btn block" data-action="pick-user" data-user="${esc(u)}">${esc(u)}</button>`).join('')}</div></div>`);
 }
+function enterAs(user) { setUser(user); document.body.classList.remove('locked'); location.hash = '#/'; route(); toast(`Hej ${user}`); }
+function viewUserCode(user) {
+  document.body.classList.add('locked');
+  setTop(S.settings.company.name, null, 'Log ind');
+  view(`<div class="brand-wrap">${S.logo ? `<img class="brand big" src="${S.logo.src}" alt="">` : brandSvg('big')}</div><form id="ucode" class="card center" novalidate style="margin-top:14px"><h2 style="margin-top:6px">Hej ${esc(user)}</h2><p class="hint">Indtast din kode</p>
+    <input class="search pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" aria-label="Kode" autofocus>
+    <p class="err" id="err" hidden></p><button class="btn block" type="submit">Log ind</button><br><button type="button" class="link" data-action="switch-user">Vælg et andet navn</button></form>`);
+  $('#ucode').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if ((await sha(e.target.pin.value)) !== S.settings.userPins[user]) { e.target.pin.value = ''; return showErr('Forkert kode'); }
+    enterAs(user);
+  });
+}
 function viewLock() {
   document.body.classList.add('locked');
   setTop(S.settings.company.name, null, 'Log ind');
@@ -657,7 +740,7 @@ function viewContract(id) {
     <div class="actions"><a class="btn ghost" href="#/print/${esc(c.id)}">Print</a><button class="btn ghost" data-action="pdf-share" data-id="${esc(c.id)}">Del PDF</button></div>
     ${c.sign ? '' : `<a class="btn ghost block" href="#/sign/${esc(c.id)}" style="margin-bottom:12px">Underskriv på skærmen i stedet</a>`}
     ${c.status === 'active' ? `<a class="btn lime block" href="#/retur/${esc(c.id)}">Registrér aflevering</a>` : ''}
-    <div class="actions" style="margin-top:10px"><a class="btn ghost" href="#/ret-k/${esc(c.id)}">Ret kontrakt</a><button class="btn ghost danger" data-action="k-del" data-id="${esc(c.id)}">Slet kontrakt</button></div>
+    <div class="actions" style="margin-top:10px">${c.price.monthPrice !== undefined ? `<a class="btn ghost" href="#/faktura/${esc(c.id)}">Lav faktura</a>` : ''}<a class="btn ghost" href="#/ret-k/${esc(c.id)}">Ret kontrakt</a><button class="btn ghost danger" data-action="k-del" data-id="${esc(c.id)}">Slet kontrakt</button></div>
     <p class="section-title">Lejer</p><div class="sum">${kv('Telefon', c.renter.phone)}${kv('E-mail', c.renter.email)}${kv('Adresse', [c.renter.address, c.renter.zipCity].filter(Boolean).join(', '))}${kv('Fødselsdato', fmtDate(c.renter.birth))}${kv('Kørekort', c.renter.license)}${kv('Ekstra fører', c.driver2 && c.driver2.name ? `${c.driver2.name} (${c.driver2.license})` : '')}</div>
     <p class="section-title">Pris</p><div class="sum">${kv(`Leje ${c.price.months !== undefined ? mdTxt(c.price.months) : c.price.days + ' dage'}`, kr(t.rent))}${c.price.extraAmount ? kv(`Tillæg${c.price.extraText ? ': ' + c.price.extraText : ''}`, kr(c.price.extraAmount)) : ''}${c.price.discount ? kv('Rabat', '-' + kr(c.price.discount)) : ''}
       <div class="kv total"><span>I alt inkl. moms</span><b>${kr(t.total)}</b></div>${kv('Depositum', kr(c.price.deposit))}${kv('Km inkluderet', `${c.price.kmIncluded} km`)}${kv('Ekstra km', `${kr(c.price.extraKm)} pr. km`)}${kv('Selvrisiko', kr(c.price.selfRisk))}</div>
@@ -897,7 +980,8 @@ function viewSettings() {
   view(`<form id="set" novalidate>
     <p class="section-title">Firma</p><div class="card">
       ${fld('Firmanavn', 'co_name', co.name)}${fld('CVR', 'co_cvr', co.cvr, 'text', 'inputmode="numeric"')}${fld('Adresse', 'co_address', co.address)}
-      ${fld('Postnr. og by', 'co_zipCity', co.zipCity)}<div class="grid2">${fld('Telefon', 'co_phone', co.phone, 'tel')}${fld('E-mail', 'co_email', co.email, 'email')}</div></div>
+      ${fld('Postnr. og by', 'co_zipCity', co.zipCity)}<div class="grid2">${fld('Telefon', 'co_phone', co.phone, 'tel')}${fld('E-mail', 'co_email', co.email, 'email')}</div>
+      ${fld('Betalingsoplysninger til faktura', 'co_bank', co.bank || '', 'text', 'placeholder="Reg. 0000 Konto 0000000000 / MobilePay"')}</div>
     <p class="section-title">Logo</p><div class="card">${S.logo ? `<div class="logo-prev"><img src="${S.logo.src}" alt="Logo"></div>` : '<p class="hint" style="margin-top:0">Intet logo valgt.</p>'}
       <label class="btn ghost block">Vælg logo (hvid på gennemsigtig baggrund)<input type="file" accept="image/png,image/jpeg,image/svg+xml" hidden data-logo="1"></label>
       ${S.settings.logo ? '<button type="button" class="link" data-action="logo-del">Fjern logo</button>' : ''}</div>
@@ -911,12 +995,15 @@ function viewSettings() {
     <p class="section-title">Brugere</p><div class="card"><p class="hint" style="margin-top:0">Logget ind som <b>${esc(currentUser())}</b></p><br>
       <label class="fld">Brugere (én pr. linje)<textarea name="users" rows="4">${esc(st.users.join('\n'))}</textarea></label>
       <button type="button" class="btn ghost block" data-action="switch-user">Skift bruger</button></div>
-    <p class="hint" style="text-align:center;margin-top:16px">Appversion 17</p>
+    <p class="section-title">Min egen kode (${esc(currentUser())})</p><div class="card">${fld(st.userPins[currentUser()] ? 'Skift min kode' : 'Egen kode <span class="opt">(4-6 cifre)</span>', 'ucode', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
+      ${st.userPins[currentUser()] ? '<button type="button" class="btn ghost block" data-action="ucode-off">Fjern min kode</button>' : '<p class="hint" style="margin-top:0">Med en egen kode kan ingen andre logge ind som dig. Koden skal bruges, hver gang du vælger dit navn.</p>'}</div>
     <p class="section-title">Pinkode</p><div class="card">${fld(st.pinHash ? 'Skift pinkode' : 'Pinkode til appen <span class="opt">(4-6 cifre)</span>', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
       ${st.pinHash ? '<div class="actions"><button type="button" class="btn ghost" data-action="lock">Lås nu</button><button type="button" class="btn ghost" data-action="pin-off">Fjern pinkode</button></div>' : '<p class="hint" style="margin-top:0">Med pinkode skal man logge ind, når appen åbnes.</p>'}</div>
     <button type="submit" class="btn block">Gem</button>
+    <p class="section-title">Aktivitet (seneste)</p><div class="card">${S.log.length ? S.log.slice(0, 25).map((l) => `<div class="kv"><span>${esc(fmt(l.at))}${l.user ? ' · ' + esc(l.user) : ''}</span><b>${esc(l.text)}</b></div>`).join('') : '<p class="hint" style="margin:0">Ingen aktivitet endnu.</p>'}</div>
     <p class="section-title">Sikkerhedskopi</p><div class="card"><p class="hint" style="margin-top:0">Alle ${S.contracts.length} kontrakter ligger kun på denne telefon. Tag en sikkerhedskopi jævnligt.</p><br>
       <div class="actions"><button type="button" class="btn ghost" data-action="backup">Gem kopi</button><label class="btn ghost">Indlæs kopi<input type="file" accept="application/json,.json" hidden id="restoreIn"></label></div></div>
+    <p class="hint" style="text-align:center;margin-top:16px">Appversion 18</p>
   </form>`);
   $('#set').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -925,6 +1012,11 @@ function viewSettings() {
     if (pin) {
       if (!/^\d{4,6}$/.test(pin)) return toast('Pinkoden skal være 4-6 cifre');
       S.settings.pinHash = await sha(pin); session.set(true);
+    }
+    const uc = e.target.ucode.value.trim();
+    if (uc) {
+      if (!/^\d{4,6}$/.test(uc)) return toast('Din kode skal være 4-6 cifre');
+      S.settings.userPins[currentUser()] = await sha(uc);
     }
     await saveSettings(); toast('Gemt'); viewSettings();
   });
@@ -953,7 +1045,7 @@ function carEditors() {
 function readSettingsForm() {
   const f = $('#set'); if (!f) return;
   const g = (n) => (f.elements[n] ? f.elements[n].value.trim() : '');
-  Object.assign(S.settings.company, { name: g('co_name') || 'Hugos Biler', cvr: g('co_cvr'), address: g('co_address'), zipCity: g('co_zipCity'), phone: g('co_phone'), email: g('co_email') });
+  Object.assign(S.settings.company, { name: g('co_name') || 'Hugos Biler', cvr: g('co_cvr'), address: g('co_address'), zipCity: g('co_zipCity'), phone: g('co_phone'), email: g('co_email'), bank: g('co_bank') });
   const users = f.elements.users.value.split('\n').map((x) => x.trim()).filter(Boolean);
   if (users.length) S.settings.users = users;
   Object.assign(S.settings, { minAge: num(g('minAge')), depositDays: num(g('depositDays')), fuelFee: num(g('fuelFee')), adminFee: num(g('adminFee')), bilagEmail: g('bilagEmail') });
@@ -966,7 +1058,8 @@ document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-action]'); if (!el) return;
   const a = el.dataset.action;
   if (a === 'install' && installPrompt) { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; route(); }
-  if (a === 'pick-user') { setUser(el.dataset.user); document.body.classList.remove('locked'); location.hash = '#/'; route(); toast(`Hej ${el.dataset.user}`); }
+  if (a === 'pick-user') { if (S.settings.userPins[el.dataset.user]) viewUserCode(el.dataset.user); else enterAs(el.dataset.user); }
+  if (a === 'ucode-off') { delete S.settings.userPins[currentUser()]; await saveSettings(); toast('Din kode er fjernet'); viewSettings(); }
   if (a === 'switch-user') { setUser(''); route(); }
   if (a === 'lock') { session.set(false); route(); }
   if (a === 'pin-off') { S.settings.pinHash = ''; await saveSettings(); toast('Pinkoden er fjernet'); viewSettings(); }
@@ -976,11 +1069,26 @@ document.addEventListener('click', async (e) => {
     const c = S.contracts.find((x) => x.id === el.dataset.id);
     if (!c || !confirm(`Slet kontrakt ${c.no} med ${c.renter.name}?\n\nDen kan ikke gendannes. Husk at regnskabsbilag skal gemmes i 5 år.`)) return;
     await DB.del('contracts', c.id);
+    await logAct(`Slettede kontrakt ${c.no} (${c.renter.name})`);
     S.contracts = S.contracts.filter((x) => x.id !== c.id);
     location.hash = '#/kontrakter';
     toast('Kontrakten er slettet');
   }
   if (a === 'do-print') { window.print(); }
+  if (a === 'inv-mail' || a === 'inv-pdf') {
+    const c = S.contracts.find((x) => x.id === el.dataset.id), k = Number($('#invk').value), d = document.querySelector('[name=invdate]').value || toLocal(new Date()).slice(0, 10);
+    try {
+      if (!window.jspdf) throw new Error('PDF-modulet blev ikke indlæst. Genstart appen.');
+      const f = invoicePdf(c, k, d), co = c.company || S.settings.company;
+      await logAct(`Lavede faktura ${invoiceNo(c, k)} til ${c.renter.name}`);
+      if (a === 'inv-pdf') { if (canShareFile(f)) await shareFile(f, f.name, ''); else openFile(f); }
+      else {
+        const subject = `Faktura ${invoiceNo(c, k)} – ${co.name}`, body = `Hej ${c.renter.name}\n\nVedhæftet er faktura ${invoiceNo(c, k)} for måned ${k} af din leje af ${c.car.name}.\n\nVenlig hilsen\n${co.name}${co.phone ? `\nTlf. ${co.phone}` : ''}`;
+        if (canShareFile(f)) { try { await navigator.share({ files: [f], title: subject, text: body }); } catch (e) { if (e.name !== 'AbortError') toast('Kunne ikke dele'); } }
+        else { openFile(f); setTimeout(() => { location.href = `mailto:${encodeURIComponent(c.renter.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body + '\n\n(Vedhæft den hentede PDF.)')}`; }, 900); }
+      }
+    } catch (err) { toast(`Fejl: ${err.message || err}`); }
+  }
   if (a === 'logo-del') { delete S.settings.logo; await saveSettings(); await loadLogo(); viewSettings(); }
   if (a === 'pdf-mail' || a === 'pdf-share' || a === 'pdf-open') {
     const c = S.contracts.find((x) => x.id === el.dataset.id);
@@ -994,7 +1102,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'bilag-send' && bilagFile) await shareFile(bilagFile, 'Bilag', S.settings.bilagEmail ? `Bilag til ${S.settings.bilagEmail}` : 'Bilag');
   if (a === 'share-car') { const car = S.cars.find((x) => x.id === el.dataset.id); await shareFile(carOfferPdf(car), car.name, offerText(car)); }
   if (a === 'share-prices') await shareFile(priceListPdf(), 'Prisliste', `Prisliste fra ${S.settings.company.name}`);
-  if (a === 'car-remove') { const i = S.cars.findIndex((x) => x.id === el.dataset.id); if (i >= 0 && !carStatus(S.cars[i])) { S.cars.splice(i, 1); await saveCars(); location.hash = '#/'; toast('Bilen er fjernet'); } }
+  if (a === 'car-remove') { const i = S.cars.findIndex((x) => x.id === el.dataset.id); if (i >= 0 && !carStatus(S.cars[i])) { const gone = S.cars.splice(i, 1)[0]; await saveCars(); await logAct(`Fjernede bil ${gone.name} (${gone.reg})`); location.hash = '#/'; toast('Bilen er fjernet'); } }
   if (a === 'car-add') { readSettingsForm(); S.cars.push({ id: uid(), name: '', reg: '', km: 0, notes: '', dayPrice: 0, kmPerDay: 200, extraKm: 2.5, deposit: 3000, selfRisk: 5000 }); $('#carsBox').innerHTML = carEditors() + '<button type="button" class="btn ghost block" data-action="car-add">+ Tilføj bil</button>'; }
   if (a === 'car-del') { readSettingsForm(); S.cars.splice(Number(el.dataset.i), 1); $('#carsBox').innerHTML = carEditors() + '<button type="button" class="btn ghost block" data-action="car-add">+ Tilføj bil</button>'; }
   if (a === 'terms-reset') { $('#set').elements.terms.value = window.defaultTerms(S.settings); }
@@ -1007,7 +1115,7 @@ document.addEventListener('click', async (e) => {
 // ---------- Navigation ----------
 const ROUTES = [
   [/^#\/?$/, viewHome, 'home'], [/^#\/kontrakter$/, viewList, 'list'], [/^#\/vaelg-bil$/, viewPickCar, 'list'], [/^#\/bil\/(.+)$/, viewCar, 'home'], [/^#\/bil-ret\/(.+)$/, viewCarEdit, 'home'], [/^#\/udlej\/(.+)$/, viewRent, 'home'],
-  [/^#\/sign\/(.+)$/, viewSign, 'list'], [/^#\/k\/(.+)$/, viewContract, 'list'], [/^#\/retur\/(.+)$/, viewReturn, 'list'], [/^#\/ret-k\/(.+)$/, viewEditContract, 'list'], [/^#\/print\/(.+)$/, viewPrint, 'list'],
+  [/^#\/sign\/(.+)$/, viewSign, 'list'], [/^#\/k\/(.+)$/, viewContract, 'list'], [/^#\/retur\/(.+)$/, viewReturn, 'list'], [/^#\/ret-k\/(.+)$/, viewEditContract, 'list'], [/^#\/print\/(.+)$/, viewPrint, 'list'], [/^#\/faktura\/(.+)$/, viewInvoice, 'list'],
   [/^#\/bilag$/, viewBilag, 'bilag'], [/^#\/indstillinger$/, viewSettings, 'settings']
 ];
 function route() {
