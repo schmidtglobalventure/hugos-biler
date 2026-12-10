@@ -911,7 +911,7 @@ function viewSettings() {
     <p class="section-title">Brugere</p><div class="card"><p class="hint" style="margin-top:0">Logget ind som <b>${esc(currentUser())}</b></p><br>
       <label class="fld">Brugere (én pr. linje)<textarea name="users" rows="4">${esc(st.users.join('\n'))}</textarea></label>
       <button type="button" class="btn ghost block" data-action="switch-user">Skift bruger</button></div>
-    <p class="hint" style="text-align:center;margin-top:16px">Appversion 16</p>
+    <p class="hint" style="text-align:center;margin-top:16px">Appversion 17</p>
     <p class="section-title">Pinkode</p><div class="card">${fld(st.pinHash ? 'Skift pinkode' : 'Pinkode til appen <span class="opt">(4-6 cifre)</span>', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" autocomplete="new-password"')}
       ${st.pinHash ? '<div class="actions"><button type="button" class="btn ghost" data-action="lock">Lås nu</button><button type="button" class="btn ghost" data-action="pin-off">Fjern pinkode</button></div>' : '<p class="hint" style="margin-top:0">Med pinkode skal man logge ind, når appen åbnes.</p>'}</div>
     <button type="submit" class="btn block">Gem</button>
@@ -987,7 +987,7 @@ document.addEventListener('click', async (e) => {
     try {
       if (!window.jspdf) throw new Error('PDF-modulet blev ikke indlæst. Genstart appen.');
       if (a === 'pdf-mail') await mailContract(c);
-      else if (a === 'pdf-open') openFile(pdfFile(c));
+      else if (a === 'pdf-open') { const f = pdfFile(c); if (canShareFile(f)) await shareFile(f, `Lejekontrakt ${c.no}`, ''); else openFile(f); }
       else await shareFile(pdfFile(c), `Lejekontrakt ${c.no}`, `Hej ${c.renter.name}\n\nHer er din lejekontrakt fra ${c.company.name}.`);
     } catch (err) { toast(`Fejl: ${err.message || err}`); }
   }
